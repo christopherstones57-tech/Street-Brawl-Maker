@@ -1,0 +1,1661 @@
+// Stage builder: places props, solid obstacles, background layers (with
+// per-layer parallax speeds and depth sorting), enemy wave markers and the
+// player start along the scrolling street, and switches the stage weather
+// (clear, rain, storm, snow, fog). The preview is drawn on a canvas so it
+// matches the game rendering; PLAYTEST launches the brawl with the stage.
+
+import { STAGE_WIDTH, LANE_MIN_Y, LANE_MAX_Y } from '../combat.js';
+import { buildBuiltinProps } from '../art/propArt.js';
+import { propStore } from '../props/propStore.js';
+import { renderPropCanvas } from '../props/propRenderer.js';
+import {
+  stageStore,
+  STAGE_EDIT_TOP,
+  STAGE_EDIT_BOTTOM,
+  LAYER_DEFS,
+  laneDepth,
+  obstacleFootprint,
+  defaultScaleForProp,
+  defaultDepthForProp
+} from '../stage/stageStore.js';
+import { WEATHER_ORDER, weatherDef, drawWeather } from '../stage/weatherFx.js';
+import { haptic } from '../haptics.js';
+
+const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
+
+const COL = {
+  bg: 0x0b111d,
+  panel: 0x131b2b,
+  panel2: 0x1a2438,
+  canvasBg: 0x0c1320,
+  border: 0x2a3650,
+  borderLight: 0x3b4a68,
+  gold: 0xf2c14e,
+  btn: 0x142033,
+  btnActive: 0x263654,
+  green: 0x14532d,
+  greenStroke: 0x86efac,
+  orange: 0xfb923c,
+  red: 0xb91c1c
+};
+
+const TABS = [
+  { id: 'props', label: 'PROPS' },
+  { id: 'layers', label: 'LAYERS' },
+  { id: 'events', label: 'EVENTS' },
+  { id: 'weather', label: 'WEATHER' }
+];
+
+function clamp(v, a, b) {
+  return Math.max(a, Math.min(b, v));
+}
+
+function mod(v, m) {
+  return ((v % m) + m) % m;
+}
+
+function shortName(name) {
+  return name.length > 11 ? `${name.slice(0, 10)}.` : name;
+}
+
+export class StageEditorScene extends Phaser.Scene {
+  constructor() {
+    super('StageEditor');
+  }
+
+  init() {
+    if (!propStore.ready) propStore.init(buildBuiltinProps());
+    if (!stageStore.ready) stageStore.init();
+    if (this.tab === undefined) this.tab = 'props';
+    if (this.tool === undefined) this.tool = 'move';
+    if (this.selectedPropId === undefined) {
+      const ids = propStore.ids();
+      this.selectedPropId = ids[0] || null;
+    }
+    if (this.libraryPage === undefined) this.libraryPage = 0;
+    if (this.layerPage === undefined) this.layerPage = 0;
+    if (this.wavePage === undefined) this.wavePage = 0;
+    if (this.selection === undefined) this.selection = null;
+    if (this.selectedLayerId === undefined) {
+      const layers = stageStore.stage.layers;
+      this.selectedLayerId = layers[0] ? layers[0].id : null;
+    }
+    if (this.panX === undefined) this.panX = 0;
+  }
+
+  create() {
+    this.leaving = false;
+    this.destroyed = false;
+    this.root = null;
+    this.panelContent = null;
+    this.viewCanvas = null;
+    this.overviewCanvas = null;
+    this.uiTextures = [];
+    this.panelTextures = [];
+    this.propCache = new Map();
+    this.drag = null;
+    this.overviewDrag = null;
+    this.hoverWorld = null;
+    this.viewDirty = true;
+    this.lastDraw = -999;
+    this.propsPageSize = 8;
+    this.layerPageSize = 4;
+    this.wavePageSize = 4;
+
+    this.layerCanvases = {
+      sky: this.getTextureCanvas('sky-grad'),
+      skyline: this.getTextureCanvas('skyline'),
+      clouds: this.getTextureCanvas('clouds'),
+      street: this.getTextureCanvas('street-strip')
+    };
+
+    this.cameras.main.setBackgroundColor(COL.bg);
+    this.cameras.resize(this.scale.width, this.scale.height);
+
+    this.input.on('pointerdown', this.onScenePointerDown, this);
+    this.input.on('pointermove', this.onScenePointerMove, this);
+    this.input.on('pointerup', this.onScenePointerUp, this);
+    this.input.on('pointerupoutside', this.onScenePointerUp, this);
+    this.input.keyboard.on('keydown-ESC', this.onEscape, this);
+    this.input.keyboard.addCapture([27]);
+    this.scale.on('resize', this.onResize, this);
+    this.events.once('shutdown', this.cleanup, this);
+
+    this.buildUI();
+  }
+
+  cleanup() {
+    this.destroyed = true;
+    this.input.off('pointerdown', this.onScenePointerDown, this);
+    this.input.off('pointermove', this.onScenePointerMove, this);
+    this.input.off('pointerup', this.onScenePointerUp, this);
+    this.input.off('pointerupoutside', this.onScenePointerUp, this);
+    this.input.keyboard.off('keydown-ESC', this.onEscape, this);
+    this.scale.off('resize', this.onResize, this);
+    this.destroyUI();
+  }
+
+  onResize() {
+    if (this.leaving) return;
+    this.cameras.resize(this.scale.width, this.scale.height);
+    this.stopInteraction();
+    this.buildUI();
+  }
+
+  onEscape() {
+    if (this.tool !== 'move') {
+      this.tool = 'move';
+      this.rebuildPanel();
+      return;
+    }
+    this.finishEditor(false);
+  }
+
+  finishEditor(playtest) {
+    if (this.leaving) return;
+    this.leaving = true;
+    this.stopInteraction();
+    haptic('tick');
+    this.registry.set('stagePlaytest', playtest === true);
+    this.scene.start('Brawl');
+  }
+
+  // ---------------------------------------------------------------- helpers
+
+  getTextureCanvas(key) {
+    const tex = this.textures.get(key);
+    if (!tex) return null;
+    const src = tex.getSourceImage();
+    return src && src.getContext ? src : null;
+  }
+
+  getPropCanvas(propId) {
+    if (this.propCache.has(propId)) return this.propCache.get(propId);
+    const prop = propStore.get(propId);
+    if (!prop) return null;
+    const canvas = renderPropCanvas(prop);
+    this.propCache.set(propId, canvas);
+    return canvas;
+  }
+
+  stopInteraction() {
+    this.drag = null;
+    this.overviewDrag = null;
+    this.hoverWorld = null;
+  }
+
+  destroyUI() {
+    if (this.panelContent) {
+      this.panelContent.removeAll(true);
+      this.panelContent.destroy();
+      this.panelContent = null;
+    }
+    if (this.root) {
+      this.root.removeAll(true);
+      this.root.destroy();
+      this.root = null;
+    }
+    this.removeTextures(this.panelTextures);
+    this.panelTextures = [];
+    this.removeTextures(this.uiTextures);
+    this.uiTextures = [];
+  }
+
+  removeTextures(list) {
+    for (const key of list) {
+      if (this.textures.exists(key)) this.textures.remove(key);
+    }
+  }
+
+  createCanvasTexture(key, width, height, list) {
+    if (this.textures.exists(key)) this.textures.remove(key);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(width));
+    canvas.height = Math.max(1, Math.round(height));
+    const ctx = canvas.getContext('2d');
+    ctx.imageSmoothingEnabled = false;
+    const texture = this.textures.addCanvas(key, canvas);
+    if (list && !list.includes(key)) list.push(key);
+    return { key, canvas, ctx, texture, width: canvas.width, height: canvas.height };
+  }
+
+  makeText(x, y, value, style, container = this.root) {
+    const t = this.add
+      .text(x, y, value, { fontFamily: FONT, ...style })
+      .setResolution(2);
+    if (container) container.add(t);
+    return t;
+  }
+
+  addPanel(x, y, w, h, fill = COL.panel, stroke = COL.border, container = this.root) {
+    const rect = this.add
+      .rectangle(x + w / 2, y + h / 2, w, h, fill, 1)
+      .setStrokeStyle(1, stroke, 1);
+    if (container) container.add(rect);
+    return rect;
+  }
+
+  addButton(x, y, w, h, label, onClick, fontSize = 10, container = this.root, opts = null) {
+    const active = Boolean(opts && opts.active);
+    const fill = opts && opts.fill !== undefined ? opts.fill : COL.btn;
+    const stroke = opts && opts.stroke !== undefined ? opts.stroke : COL.border;
+    const textColor = opts && opts.text !== undefined ? opts.text : '#cbd5e1';
+    const rect = this.add
+      .rectangle(x + w / 2, y + h / 2, w, h, fill, 1)
+      .setStrokeStyle(active ? 2 : 1, active ? stroke : COL.border, 1);
+    rect.setInteractive(
+      new Phaser.Geom.Rectangle(0, 0, w, h),
+      Phaser.Geom.Rectangle.Contains
+    );
+    rect.on('pointerdown', (pointer, lx, ly, event) => {
+      if (event && event.stopPropagation) event.stopPropagation();
+      onClick();
+    });
+    const text = this.makeText(
+      x + w / 2,
+      y + h / 2,
+      label,
+      {
+        fontStyle: 'bold',
+        fontSize: `${fontSize}px`,
+        color: active && opts && opts.activeText ? opts.activeText : textColor
+      },
+      null
+    ).setOrigin(0.5);
+    if (container) container.add([rect, text]);
+    return { rect, text, x, y, w, h };
+  }
+
+  stylePanelButton(btn, active, stroke = COL.gold, activeText = '#fde68a') {
+    if (!btn) return;
+    btn.rect.setFillStyle(active ? COL.btnActive : COL.btn, 1);
+    btn.rect.setStrokeStyle(active ? 2 : 1, active ? stroke : COL.border, 1);
+    btn.text.setColor(active ? activeText : '#cbd5e1');
+  }
+
+  pointInRect(px, py, r) {
+    return px >= r.x && py >= r.y && px <= r.x + r.w && py <= r.y + r.h;
+  }
+
+  // --------------------------------------------------------------- layout
+
+  computeRegions(w, h) {
+    const topH = 44;
+    const margin = 6;
+    const gap = 6;
+    const overviewH = 22;
+    this.regions = { top: { x: 0, y: 0, w, h: topH } };
+    const wide = w >= 640 && w > h * 1.1;
+    this.regions.wide = wide;
+    if (wide) {
+      const panelW = Phaser.Math.Clamp(Math.floor(w * 0.3), 220, 320);
+      const bodyY = topH + gap;
+      const bodyH = h - bodyY - margin;
+      this.regions.panel = { x: margin, y: bodyY, w: panelW, h: bodyH };
+      const vx = margin + panelW + gap;
+      const vw = w - vx - margin;
+      const viewH = bodyH - overviewH - 4;
+      this.regions.view = { x: vx, y: bodyY, w: vw, h: viewH };
+      this.regions.overview = { x: vx, y: bodyY + viewH + 4, w: vw, h: overviewH };
+    } else {
+      const bodyY = topH + gap;
+      const available = h - bodyY - margin;
+      const viewportH = Phaser.Math.Clamp(Math.round(available * 0.45), 170, 360);
+      const viewH = viewportH - overviewH - 4;
+      const vx = margin;
+      const vw = w - margin * 2;
+      this.regions.view = { x: vx, y: bodyY, w: vw, h: viewH };
+      this.regions.overview = { x: vx, y: bodyY + viewH + 4, w: vw, h: overviewH };
+      const panelY = bodyY + viewportH + gap;
+      this.regions.panel = {
+        x: margin,
+        y: panelY,
+        w: w - margin * 2,
+        h: Math.max(140, h - panelY - margin)
+      };
+    }
+  }
+
+  buildUI() {
+    this.destroyUI();
+    const w = this.scale.width;
+    const h = this.scale.height;
+    this.computeRegions(w, h);
+    this.root = this.add.container(0, 0).setDepth(10);
+
+    const stage = stageStore.stage;
+    const view = this.regions.view;
+    this.zoom = view.h / (STAGE_EDIT_BOTTOM - STAGE_EDIT_TOP);
+    this.zoom = clamp(this.zoom, 0.15, 1.6);
+    this.viewWorldW = view.w / this.zoom;
+    this.maxPan = Math.max(0, stage.width - this.viewWorldW);
+    this.panX = clamp(this.panX, 0, this.maxPan);
+    this.viewBox = { x: view.x, y: view.y, w: view.w, h: view.h };
+
+    this.root.add(
+      this.add.rectangle(0, 0, w, h, COL.bg, 1).setOrigin(0, 0)
+    );
+
+    this.viewCanvas = this.createCanvasTexture(
+      'stageui-view',
+      view.w,
+      view.h,
+      this.uiTextures
+    );
+    const viewImg = this.add
+      .image(view.x, view.y, 'stageui-view')
+      .setOrigin(0, 0);
+    this.root.add(viewImg);
+    const viewBorder = this.add
+      .rectangle(view.x - 2, view.y - 2, view.w + 4, view.h + 4, 0x000000, 0)
+      .setOrigin(0, 0)
+      .setStrokeStyle(2, COL.borderLight, 1);
+    this.root.add(viewBorder);
+
+    const ov = this.regions.overview;
+    this.overviewCanvas = this.createCanvasTexture(
+      'stageui-overview',
+      ov.w,
+      ov.h,
+      this.uiTextures
+    );
+    const ovImg = this.add.image(ov.x, ov.y, 'stageui-overview').setOrigin(0, 0);
+    this.root.add(ovImg);
+    const ovBorder = this.add
+      .rectangle(ov.x - 1, ov.y - 1, ov.w + 2, ov.h + 2, 0x000000, 0)
+      .setOrigin(0, 0)
+      .setStrokeStyle(1, COL.border, 1);
+    this.root.add(ovBorder);
+
+    const p = this.regions.panel;
+    this.addPanel(p.x, p.y, p.w, p.h, COL.panel, COL.border);
+
+    this.buildTopBar();
+    this.rebuildPanel();
+    this.redrawView(this.time.now);
+  }
+
+  buildTopBar() {
+    const w = this.scale.width;
+    const topH = this.regions.top.h;
+    this.root.add(this.add.rectangle(0, 0, w, topH, 0x101827, 1).setOrigin(0, 0));
+    this.root.add(
+      this.add.rectangle(0, topH - 2, w, 2, COL.gold, 0.9).setOrigin(0, 0)
+    );
+
+    const back = this.addButton(6, 6, 54, 32, 'BACK', () => this.finishEditor(false), 11);
+    back.rect.setStrokeStyle(2, COL.gold, 0.9);
+    back.text.setColor('#fde68a');
+
+    this.makeText(66, topH / 2, 'STAGE EDITOR', {
+      fontStyle: 'bold',
+      fontSize: '12px',
+      color: '#fde68a'
+    }).setOrigin(0, 0.5);
+
+    const playW = 88;
+    const playX = w - 6 - playW;
+    const play = this.addButton(
+      playX,
+      6,
+      playW,
+      32,
+      'PLAYTEST',
+      () => this.finishEditor(true),
+      10
+    );
+    play.rect.setFillStyle(COL.green, 1);
+    play.rect.setStrokeStyle(2, COL.greenStroke, 1);
+    play.text.setColor('#dcfce7');
+
+    if (w >= 720) {
+      const stage = stageStore.stage;
+      const info = this.makeText(
+        playX - 10,
+        topH / 2,
+        `${stage.weather.toUpperCase()} | ${stage.layers.length} LAYERS | ${stage.props.length} PROPS | ${stage.waves.length} WAVES`,
+        { fontStyle: 'bold', fontSize: '10px', color: '#94a3b8' }
+      ).setOrigin(1, 0.5);
+      this.root.add(info);
+    }
+  }
+
+  setTab(tab) {
+    if (this.tab === tab) return;
+    this.tab = tab;
+    this.tool = 'move';
+    this.stopInteraction();
+    haptic('tick');
+    this.rebuildPanel();
+  }
+
+  // --------------------------------------------------------------- panel
+
+  rebuildPanel() {
+    this.removeTextures(this.panelTextures);
+    this.panelTextures = [];
+    if (this.panelContent) {
+      this.panelContent.removeAll(true);
+      this.panelContent.destroy();
+      this.panelContent = null;
+    }
+    this.panelContent = this.add.container(0, 0);
+    this.root.add(this.panelContent);
+
+    const p = this.regions.panel;
+    const pad = 8;
+    const tabGap = 4;
+    const tabH = 28;
+    const tabW = Math.floor((p.w - pad * 2 - tabGap * 3) / 4);
+    const tabFont = tabW < 64 ? 8 : 9;
+    for (let i = 0; i < TABS.length; i++) {
+      const t = TABS[i];
+      const active = this.tab === t.id;
+      const btn = this.addButton(
+        p.x + pad + i * (tabW + tabGap),
+        p.y + pad,
+        tabW,
+        tabH,
+        t.label,
+        () => this.setTab(t.id),
+        tabFont,
+        this.panelContent
+      );
+      this.stylePanelButton(btn, active);
+    }
+
+    const cx = p.x + pad;
+    const cy = p.y + pad + tabH + 6;
+    const cw = p.w - pad * 2;
+    const ch = Math.max(40, p.y + p.h - pad - cy);
+    this.panelBox = { x: cx, y: cy, w: cw, h: ch };
+
+    if (this.tab === 'props') this.buildPropsPanel(cx, cy, cw, ch);
+    else if (this.tab === 'layers') this.buildLayersPanel(cx, cy, cw, ch);
+    else if (this.tab === 'events') this.buildEventsPanel(cx, cy, cw, ch);
+    else this.buildWeatherPanel(cx, cy, cw, ch);
+  }
+
+  // props tab
+
+  buildPropsPanel(cx, cy, cw, ch) {
+    const ids = propStore.ids();
+    const cols = Math.max(3, Math.min(6, Math.floor((cw + 4) / 58)));
+    const rows = 2;
+    const headerH = 20;
+    const controlsH = 82;
+    const gap = 4;
+    const pageSize = Math.max(1, cols * rows);
+    this.propsPageSize = pageSize;
+    const pageCount = Math.max(1, Math.ceil(ids.length / pageSize));
+    this.libraryPage = clamp(this.libraryPage, 0, pageCount - 1);
+
+    this.makeText(cx, cy + headerH / 2, `PROPS ${ids.length}`, {
+      fontStyle: 'bold',
+      fontSize: '10px',
+      color: '#fde68a'
+    }, this.panelContent).setOrigin(0, 0.5);
+
+    if (pageCount > 1) {
+      const navW = 22;
+      const nextX = cx + cw - navW;
+      const pageW = 34;
+      const pageX = nextX - pageW;
+      const prevX = pageX - navW;
+      this.addButton(prevX, cy, navW, headerH, '<', () => this.changePropPage(-1), 10, this.panelContent);
+      this.addButton(nextX, cy, navW, headerH, '>', () => this.changePropPage(1), 10, this.panelContent);
+      this.makeText(pageX + pageW / 2, cy + headerH / 2, `${this.libraryPage + 1}/${pageCount}`, {
+        fontStyle: 'bold', fontSize: '9px', color: '#94a3b8'
+      }, this.panelContent).setOrigin(0.5);
+    }
+
+    const gridY = cy + headerH + 2;
+    const gridH = Math.max(50, Math.min(140, ch - headerH - controlsH - 8));
+    const cellW = Math.floor((cw - gap * (cols - 1)) / cols);
+    const cellH = Math.floor((gridH - gap * (rows - 1)) / rows);
+    const start = this.libraryPage * pageSize;
+    const pageIds = ids.slice(start, start + pageSize);
+
+    for (let i = 0; i < pageIds.length; i++) {
+      const prop = propStore.get(pageIds[i]);
+      if (!prop) continue;
+      const x = cx + (i % cols) * (cellW + gap);
+      const y = gridY + Math.floor(i / cols) * (cellH + gap);
+      const selected = prop.id === this.selectedPropId;
+      const cell = this.add
+        .rectangle(
+          x + cellW / 2,
+          y + cellH / 2,
+          cellW,
+          cellH,
+          selected ? 0x263654 : 0x101827,
+          1
+        )
+        .setStrokeStyle(selected ? 2 : 1, selected ? COL.gold : COL.border, 1);
+      cell.setInteractive(
+        new Phaser.Geom.Rectangle(0, 0, cellW, cellH),
+        Phaser.Geom.Rectangle.Contains
+      );
+      cell.on('pointerdown', (pointer, lx, ly, event) => {
+        if (event && event.stopPropagation) event.stopPropagation();
+        this.chooseLibraryProp(prop.id);
+      });
+      this.panelContent.add(cell);
+
+      const tex = this.createCanvasTexture(
+        `stageui-thumb-${i}`,
+        prop.width,
+        prop.height,
+        this.panelTextures
+      );
+      const src = this.getPropCanvas(prop.id);
+      if (src) tex.ctx.drawImage(src, 0, 0);
+      if (tex.texture.refresh) tex.texture.refresh();
+      const maxW = Math.max(8, cellW - 6);
+      const maxH = Math.max(10, cellH - 16);
+      const fit = Math.min(maxW / prop.width, maxH / prop.height);
+      const img = this.add
+        .image(x + cellW / 2, y + 2 + maxH / 2, tex.key)
+        .setDisplaySize(Math.max(4, prop.width * fit), Math.max(4, prop.height * fit));
+      this.panelContent.add(img);
+      const label = this.makeText(
+        x + cellW / 2,
+        y + cellH - 2,
+        shortName(prop.name),
+        { fontStyle: 'bold', fontSize: '7px', color: selected ? '#fde68a' : '#94a3b8' },
+        this.panelContent
+      ).setOrigin(0.5, 1);
+      label.setVisible(true);
+    }
+
+    const ctrlY = cy + ch - controlsH + 8;
+    const item = this.selection && this.selection.type === 'prop'
+      ? stageStore.stage.props.find((p) => p.id === this.selection.id)
+      : null;
+    const bw = Math.floor((cw - 8) / 3);
+    const bh = 28;
+
+    if (item) {
+      const prop = propStore.get(item.propId);
+      const name = prop ? prop.name : item.propId;
+      this.makeText(
+        cx,
+        ctrlY,
+        `${shortName(name)}  x${Math.round(item.x)} y${Math.round(item.y)}  S${(item.scale || 1).toFixed(2)}  D${Math.round(item.depth)}`,
+        { fontStyle: 'bold', fontSize: '8px', color: '#e5e7eb' },
+        this.panelContent
+      ).setOrigin(0, 0);
+      const y1 = ctrlY + 14;
+      this.addButton(cx, y1, bw, bh, 'SCALE -', () => this.adjustPropScale(-0.25), 9, this.panelContent);
+      this.addButton(cx + bw + 4, y1, bw, bh, 'SCALE +', () => this.adjustPropScale(0.25), 9, this.panelContent);
+      this.addButton(
+        cx + (bw + 4) * 2,
+        y1,
+        bw,
+        bh,
+        item.solid ? 'SOLID: ON' : 'SOLID: OFF',
+        () => this.togglePropSolid(),
+        9,
+        this.panelContent,
+        { active: item.solid, stroke: 0xf59e0b, fill: item.solid ? 0x3b2606 : COL.btn, text: item.solid ? '#fde68a' : '#cbd5e1' }
+      );
+      const y2 = y1 + bh + 4;
+      this.addButton(cx, y2, bw, bh, 'DEPTH -', () => this.adjustPropDepth(-5), 9, this.panelContent);
+      this.addButton(cx + bw + 4, y2, bw, bh, 'DEPTH +', () => this.adjustPropDepth(5), 9, this.panelContent);
+      this.addButton(cx + (bw + 4) * 2, y2, bw, bh, 'DELETE', () => this.deleteSelectedProp(), 9, this.panelContent, {
+        fill: 0x2b1418, stroke: 0xfb7185, text: '#fecdd3'
+      });
+    } else {
+      const prop = propStore.get(this.selectedPropId);
+      const placing = this.tool === 'place-prop';
+      this.makeText(
+        cx,
+        ctrlY,
+        prop ? `SELECTED: ${shortName(prop.name)}` : 'CHOOSE A PROP BELOW',
+        { fontStyle: 'bold', fontSize: '8px', color: '#94a3b8' },
+        this.panelContent
+      ).setOrigin(0, 0);
+      this.addButton(
+        cx,
+        ctrlY + 14,
+        cw,
+        bh,
+        placing ? 'TAP THE STAGE TO PLACE...' : 'PLACE PROP',
+        () => this.togglePlaceProp(),
+        10,
+        this.panelContent,
+        placing ? { active: true, fill: 0x3b2606 } : { fill: COL.green, stroke: COL.greenStroke, text: '#dcfce7' }
+      );
+      this.makeText(
+        cx,
+        ctrlY + 46,
+        'Tap a placed prop on the stage to move, scale, resize, make solid or delete it.',
+        { fontSize: '8px', color: '#64748b', wordWrap: { width: cw }, lineSpacing: 1 },
+        this.panelContent
+      ).setOrigin(0, 0);
+    }
+  }
+
+  chooseLibraryProp(id) {
+    this.selectedPropId = id;
+    this.selection = null;
+    this.tool = 'move';
+    haptic('tick');
+    this.rebuildPanel();
+    this.viewDirty = true;
+  }
+
+  changePropPage(delta) {
+    const n = Math.ceil(propStore.ids().length / Math.max(1, this.propsPageSize));
+    this.libraryPage = clamp(this.libraryPage + delta, 0, Math.max(0, n - 1));
+    this.rebuildPanel();
+  }
+
+  togglePlaceProp() {
+    this.tool = this.tool === 'place-prop' ? 'move' : 'place-prop';
+    this.selection = null;
+    haptic('tick');
+    this.rebuildPanel();
+  }
+
+  adjustPropScale(delta) {
+    const item = this.selectedProp();
+    if (!item) return;
+    item.scale = clamp(Math.round(((item.scale || 1) + delta) * 100) / 100, 0.5, 6);
+    haptic('tick');
+    this.rebuildPanel();
+    this.viewDirty = true;
+  }
+
+  adjustPropDepth(delta) {
+    const item = this.selectedProp();
+    if (!item) return;
+    item.depth = clamp(Math.round((item.depth || 0) + delta), -140, 40);
+    haptic('tick');
+    this.rebuildPanel();
+    this.viewDirty = true;
+  }
+
+  togglePropSolid() {
+    const item = this.selectedProp();
+    if (!item) return;
+    item.solid = !item.solid;
+    if (item.solid) {
+      item.y = clamp(Math.round(item.y), LANE_MIN_Y + 4, LANE_MAX_Y - 4);
+      item.depth = laneDepth(item.y);
+    } else {
+      item.depth = defaultDepthForProp(item.propId);
+    }
+    haptic('tick');
+    this.rebuildPanel();
+    this.viewDirty = true;
+  }
+
+  deleteSelectedProp() {
+    if (!this.selection || this.selection.type !== 'prop') return;
+    stageStore.stage.props = stageStore.stage.props.filter(
+      (p) => p.id !== this.selection.id
+    );
+    this.selection = null;
+    haptic('tick');
+    this.rebuildPanel();
+    this.viewDirty = true;
+  }
+
+  selectedProp() {
+    if (!this.selection || this.selection.type !== 'prop') return null;
+    return stageStore.stage.props.find((p) => p.id === this.selection.id) || null;
+  }
+
+  // layers tab
+
+  buildLayersPanel(cx, cy, cw, ch) {
+    const stage = stageStore.stage;
+    const layers = [...stage.layers].sort((a, b) => a.depth - b.depth);
+    if (!layers.some((l) => l.id === this.selectedLayerId)) {
+      this.selectedLayerId = layers[0] ? layers[0].id : null;
+    }
+
+    const addRowH = 30;
+    const controlsH = 50;
+    const listH = Math.max(40, ch - addRowH - 6 - controlsH - 4);
+    const rowH = 24;
+    let rows = Math.max(2, Math.floor(listH / rowH));
+    const pagerH = 20;
+    let pageCount = Math.max(1, Math.ceil(layers.length / rows));
+    if (pageCount > 1) {
+      rows = Math.max(2, Math.floor((listH - pagerH) / rowH));
+      pageCount = Math.max(1, Math.ceil(layers.length / rows));
+    }
+    this.layerPageSize = rows;
+    this.layerPage = clamp(this.layerPage, 0, pageCount - 1);
+    const listY = cy;
+
+    if (pageCount > 1) {
+      const navW = 22;
+      const nextX = cx + cw - navW;
+      const pageW = 34;
+      const pageX = nextX - pageW;
+      const prevX = pageX - navW;
+      this.addButton(prevX, cy, navW, pagerH - 2, '<', () => this.changeLayerPage(-1), 9, this.panelContent);
+      this.addButton(nextX, cy, navW, pagerH - 2, '>', () => this.changeLayerPage(1), 9, this.panelContent);
+      this.makeText(pageX + pageW / 2, cy + (pagerH - 2) / 2, `${this.layerPage + 1}/${pageCount}`, {
+        fontStyle: 'bold', fontSize: '8px', color: '#94a3b8'
+      }, this.panelContent).setOrigin(0.5);
+    }
+    const rowsY = cy + (pageCount > 1 ? pagerH : 0);
+    const start = this.layerPage * rows;
+    const pageLayers = layers.slice(start, start + rows);
+    for (let i = 0; i < pageLayers.length; i++) {
+      const layer = pageLayers[i];
+      const def = LAYER_DEFS[layer.kind] || { name: layer.kind.toUpperCase() };
+      const selected = layer.id === this.selectedLayerId;
+      const y = rowsY + i * rowH;
+      const btn = this.addButton(
+        cx,
+        y,
+        cw,
+        rowH - 3,
+        `${def.name}   P ${layer.parallax.toFixed(2)}   D ${Math.round(layer.depth)}`,
+        () => this.selectLayer(layer.id),
+        9,
+        this.panelContent,
+        selected ? { active: true, fill: COL.btnActive, stroke: COL.gold, text: '#fde68a' } : null
+      );
+      btn.text.setOrigin(0, 0.5).setX(cx + 8);
+    }
+
+    const addY = cy + ch - controlsH - addRowH - 2 + 4;
+    const aw = Math.floor((cw - 8) / 3);
+    this.addButton(cx, addY, aw, addRowH - 2, '+ SKY', () => this.addLayer('sky'), 9, this.panelContent);
+    this.addButton(cx + aw + 4, addY, aw, addRowH - 2, '+ CLOUDS', () => this.addLayer('clouds'), 9, this.panelContent);
+    this.addButton(cx + (aw + 4) * 2, addY, aw, addRowH - 2, '+ SKYLINE', () => this.addLayer('skyline'), 9, this.panelContent);
+
+    const ctrlY = cy + ch - controlsH + 6;
+    const layer = stage.layers.find((l) => l.id === this.selectedLayerId);
+    if (layer) {
+      const def = LAYER_DEFS[layer.kind] || { name: layer.kind.toUpperCase() };
+      this.makeText(
+        cx,
+        ctrlY,
+        `${def.name}  PARALLAX ${layer.parallax.toFixed(2)}  DEPTH ${Math.round(layer.depth)}`,
+        { fontStyle: 'bold', fontSize: '9px', color: '#e5e7eb' },
+        this.panelContent
+      ).setOrigin(0, 0);
+      const bw = Math.floor((cw - 16) / 5);
+      const by = ctrlY + 18;
+      const bh = 26;
+      this.addButton(cx, by, bw, bh, 'P -', () => this.adjustLayerParallax(-0.05), 9, this.panelContent);
+      this.addButton(cx + (bw + 4), by, bw, bh, 'P +', () => this.adjustLayerParallax(0.05), 9, this.panelContent);
+      this.addButton(cx + (bw + 4) * 2, by, bw, bh, 'D -', () => this.adjustLayerDepth(-5), 9, this.panelContent);
+      this.addButton(cx + (bw + 4) * 3, by, bw, bh, 'D +', () => this.adjustLayerDepth(5), 9, this.panelContent);
+      this.addButton(cx + (bw + 4) * 4, by, bw, bh, 'DEL', () => this.deleteSelectedLayer(), 9, this.panelContent, {
+        fill: 0x2b1418, stroke: 0xfb7185, text: '#fecdd3'
+      });
+    } else {
+      this.makeText(cx, ctrlY, 'ADD A BACKGROUND LAYER ABOVE', {
+        fontStyle: 'bold', fontSize: '9px', color: '#94a3b8'
+      }, this.panelContent);
+    }
+  }
+
+  changeLayerPage(delta) {
+    this.layerPage += delta;
+    this.rebuildPanel();
+  }
+
+  selectLayer(id) {
+    this.selectedLayerId = id;
+    haptic('tick');
+    this.rebuildPanel();
+  }
+
+  addLayer(kind) {
+    const stage = stageStore.stage;
+    const def = stageStore.layerDefaults(kind);
+    const sameKind = stage.layers.filter((l) => l.kind === kind).length;
+    const layer = {
+      id: stageStore.newId('layer'),
+      kind,
+      parallax: def.parallax,
+      depth: def.depth - Math.min(20, sameKind * 3),
+      y: def.y,
+      scale: def.scale
+    };
+    stage.layers.push(layer);
+    this.selectedLayerId = layer.id;
+    this.layerPage = 999;
+    haptic('tick');
+    this.rebuildPanel();
+    this.viewDirty = true;
+  }
+
+  adjustLayerParallax(delta) {
+    const layer = stageStore.stage.layers.find((l) => l.id === this.selectedLayerId);
+    if (!layer) return;
+    layer.parallax = clamp(Math.round((layer.parallax + delta) * 100) / 100, 0, 1.5);
+    haptic('tick');
+    this.rebuildPanel();
+    this.viewDirty = true;
+  }
+
+  adjustLayerDepth(delta) {
+    const layer = stageStore.stage.layers.find((l) => l.id === this.selectedLayerId);
+    if (!layer) return;
+    layer.depth = clamp(Math.round(layer.depth + delta), -160, -35);
+    haptic('tick');
+    this.rebuildPanel();
+    this.viewDirty = true;
+  }
+
+  deleteSelectedLayer() {
+    const stage = stageStore.stage;
+    stage.layers = stage.layers.filter((l) => l.id !== this.selectedLayerId);
+    this.selectedLayerId = stage.layers[0] ? stage.layers[0].id : null;
+    this.layerPage = 0;
+    haptic('tick');
+    this.rebuildPanel();
+    this.viewDirty = true;
+  }
+
+  // events tab
+
+  buildEventsPanel(cx, cy, cw, ch) {
+    const stage = stageStore.stage;
+    const bh = 28;
+    let y = cy;
+
+    // Start row.
+    this.makeText(
+      cx,
+      y + 14,
+      `START  x ${Math.round(stage.start.x)}  y ${Math.round(stage.start.y)}`,
+      { fontStyle: 'bold', fontSize: '9px', color: '#e5e7eb' },
+      this.panelContent
+    ).setOrigin(0, 0.5);
+    const startW = 112;
+    this.addButton(
+      cx + cw - startW,
+      y,
+      startW,
+      bh,
+      this.tool === 'place-start' ? 'TAP STAGE...' : 'PLACE START',
+      () => this.togglePlaceStart(),
+      9,
+      this.panelContent,
+      this.tool === 'place-start' ? { active: true, fill: 0x3b2606 } : { fill: COL.green, stroke: COL.greenStroke, text: '#dcfce7' }
+    );
+    y += bh + 6;
+
+    // Add wave row.
+    this.makeText(
+      cx,
+      y + 14,
+      `WAVES ${stage.waves.length}`,
+      { fontStyle: 'bold', fontSize: '10px', color: '#fde68a' },
+      this.panelContent
+    ).setOrigin(0, 0.5);
+    this.addButton(
+      cx + cw - startW,
+      y,
+      startW,
+      bh,
+      this.tool === 'place-wave' ? 'TAP STAGE...' : '+ ADD WAVE',
+      () => this.togglePlaceWave(),
+      9,
+      this.panelContent,
+      this.tool === 'place-wave' ? { active: true, fill: 0x3b2606 } : null
+    );
+    y += bh + 6;
+
+    const wave = this.selection && this.selection.type === 'wave'
+      ? stage.waves.find((w) => w.id === this.selection.id)
+      : null;
+    if (wave) {
+      this.makeText(
+        cx,
+        y + 7,
+        `WAVE  x ${Math.round(wave.x)}  y ${Math.round(wave.y)}  COUNT ${wave.count}`,
+        { fontStyle: 'bold', fontSize: '9px', color: '#fde68a' },
+        this.panelContent
+      ).setOrigin(0, 0.5);
+      y += 16;
+      const bw = Math.floor((cw - 8) / 3);
+      this.addButton(cx, y, bw, bh, 'COUNT -', () => this.adjustWaveCount(-1), 9, this.panelContent);
+      this.addButton(cx + bw + 4, y, bw, bh, 'COUNT +', () => this.adjustWaveCount(1), 9, this.panelContent);
+      this.addButton(cx + (bw + 4) * 2, y, bw, bh, 'DELETE', () => this.deleteSelectedWave(), 9, this.panelContent, {
+        fill: 0x2b1418, stroke: 0xfb7185, text: '#fecdd3'
+      });
+      y += bh + 6;
+    } else {
+      this.makeText(
+        cx,
+        y + 7,
+        'Select a wave marker or tap + ADD WAVE to place one.',
+        { fontSize: '8px', color: '#64748b' },
+        this.panelContent
+      ).setOrigin(0, 0.5);
+      y += 16;
+    }
+
+    const sorted = [...stage.waves].sort((a, b) => a.x - b.x);
+    const listH = Math.max(24, cy + ch - y);
+    const rowH = 24;
+    let rows = Math.max(1, Math.floor(listH / rowH));
+    const pagerH = 20;
+    let pageCount = Math.max(1, Math.ceil(sorted.length / rows));
+    if (pageCount > 1) {
+      rows = Math.max(1, Math.floor((listH - pagerH) / rowH));
+      pageCount = Math.max(1, Math.ceil(sorted.length / rows));
+    }
+    this.wavePageSize = rows;
+    this.wavePage = clamp(this.wavePage, 0, pageCount - 1);
+    if (pageCount > 1) {
+      const navW = 22;
+      const nextX = cx + cw - navW;
+      const pageW = 34;
+      const pageX = nextX - pageW;
+      const prevX = pageX - navW;
+      this.addButton(prevX, y, navW, pagerH - 2, '<', () => this.changeWavePage(-1), 9, this.panelContent);
+      this.addButton(nextX, y, navW, pagerH - 2, '>', () => this.changeWavePage(1), 9, this.panelContent);
+      this.makeText(pageX + pageW / 2, y + (pagerH - 2) / 2, `${this.wavePage + 1}/${pageCount}`, {
+        fontStyle: 'bold', fontSize: '8px', color: '#94a3b8'
+      }, this.panelContent).setOrigin(0.5);
+      y += pagerH;
+    }
+    const start = this.wavePage * rows;
+    const pageWaves = sorted.slice(start, start + rows);
+    for (let i = 0; i < pageWaves.length; i++) {
+      const w = pageWaves[i];
+      const selected = this.selection && this.selection.type === 'wave' && this.selection.id === w.id;
+      const rowY = y + i * rowH;
+      const idx = sorted.indexOf(w) + 1;
+      const btn = this.addButton(
+        cx,
+        rowY,
+        cw,
+        rowH - 3,
+        `W${idx}   x ${Math.round(w.x)}   y ${Math.round(w.y)}   enemies ${w.count}`,
+        () => this.selectWave(w.id),
+        9,
+        this.panelContent,
+        selected ? { active: true, stroke: COL.orange, fill: 0x3b1d06, text: '#fdba74' } : null
+      );
+      btn.text.setOrigin(0, 0.5).setX(cx + 8);
+    }
+    if (sorted.length === 0) {
+      this.makeText(cx, y + 10, 'No waves yet - add one above.', {
+        fontSize: '9px', color: '#64748b'
+      }, this.panelContent);
+    }
+  }
+
+  togglePlaceStart() {
+    this.tool = this.tool === 'place-start' ? 'move' : 'place-start';
+    this.selection = null;
+    haptic('tick');
+    this.rebuildPanel();
+  }
+
+  togglePlaceWave() {
+    this.tool = this.tool === 'place-wave' ? 'move' : 'place-wave';
+    this.selection = null;
+    haptic('tick');
+    this.rebuildPanel();
+  }
+
+  selectWave(id) {
+    this.selection = { type: 'wave', id };
+    this.tool = 'move';
+    haptic('tick');
+    this.rebuildPanel();
+    this.viewDirty = true;
+  }
+
+  changeWavePage(delta) {
+    this.wavePage += delta;
+    this.rebuildPanel();
+  }
+
+  adjustWaveCount(delta) {
+    const wave = this.selectedWave();
+    if (!wave) return;
+    wave.count = clamp((wave.count || 1) + delta, 1, 5);
+    haptic('tick');
+    this.rebuildPanel();
+    this.viewDirty = true;
+  }
+
+  deleteSelectedWave() {
+    const wave = this.selectedWave();
+    if (!wave) return;
+    stageStore.stage.waves = stageStore.stage.waves.filter((w) => w.id !== wave.id);
+    this.selection = null;
+    this.wavePage = 0;
+    haptic('tick');
+    this.rebuildPanel();
+    this.viewDirty = true;
+  }
+
+  selectedWave() {
+    if (!this.selection || this.selection.type !== 'wave') return null;
+    return stageStore.stage.waves.find((w) => w.id === this.selection.id) || null;
+  }
+
+  // weather tab
+
+  buildWeatherPanel(cx, cy, cw, ch) {
+    const stage = stageStore.stage;
+    const gap = 6;
+    const bw = Math.floor((cw - gap) / 2);
+    const bh = 34;
+    for (let i = 0; i < WEATHER_ORDER.length; i++) {
+      const id = WEATHER_ORDER[i];
+      const def = weatherDef(id);
+      const col = i % 2;
+      const row = Math.floor(i / 2);
+      const active = stage.weather === id;
+      const btn = this.addButton(
+        cx + col * (bw + gap),
+        cy + row * (bh + gap),
+        bw,
+        bh,
+        def.name,
+        () => this.setWeather(id),
+        10,
+        this.panelContent,
+        active
+          ? { active: true, fill: 0x3b2f0b, stroke: COL.gold, activeText: '#fde68a' }
+          : null
+      );
+    }
+    const def = weatherDef(stage.weather);
+    const infoY = cy + 3 * (bh + gap) + 2;
+    this.makeText(
+      cx,
+      infoY,
+      `WIND x${def.wind.toFixed(1)}  CLOUDS x${def.cloudSpeed.toFixed(1)}`,
+      { fontStyle: 'bold', fontSize: '9px', color: '#94a3b8' },
+      this.panelContent
+    );
+    this.makeText(
+      cx,
+      infoY + 16,
+      def.desc,
+      {
+        fontSize: '9px',
+        color: '#cbd5e1',
+        wordWrap: { width: cw },
+        lineSpacing: 2
+      },
+      this.panelContent
+    );
+  }
+
+  setWeather(id) {
+    stageStore.stage.weather = weatherDef(id).id;
+    haptic('tick');
+    this.rebuildPanel();
+    this.viewDirty = true;
+  }
+
+  // ------------------------------------------------------------ view draw
+
+  worldToScreen(wx, wy) {
+    return {
+      x: (wx - this.panX) * this.zoom,
+      y: (wy - STAGE_EDIT_TOP) * this.zoom
+    };
+  }
+
+  screenToWorld(px, py) {
+    return {
+      x: this.panX + (px - this.viewBox.x) / this.zoom,
+      y: STAGE_EDIT_TOP + (py - this.viewBox.y) / this.zoom
+    };
+  }
+
+  redrawView(time) {
+    if (!this.viewCanvas || !this.root) return;
+    const stage = stageStore.stage;
+    const ctx = this.viewCanvas.ctx;
+    const W = this.viewCanvas.width;
+    const H = this.viewCanvas.height;
+    const zoom = this.zoom;
+    const panX = this.panX;
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = '#0b111d';
+    ctx.fillRect(0, 0, W, H);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, W, H);
+    ctx.clip();
+    ctx.imageSmoothingEnabled = false;
+
+    const weather = weatherDef(stage.weather);
+    const drawables = [];
+    for (const layer of stage.layers || []) {
+      drawables.push({ type: 'layer', item: layer, depth: layer.depth });
+    }
+    drawables.push({ type: 'street', depth: -30 });
+    for (const prop of stage.props || []) {
+      drawables.push({ type: 'prop', item: prop, depth: prop.depth });
+    }
+    drawables.sort((a, b) => a.depth - b.depth);
+
+    for (const d of drawables) {
+      if (d.type === 'street') {
+        const src = this.layerCanvases.street;
+        if (!src) continue;
+        const pw = src.width * zoom;
+        const ph = src.height * zoom;
+        const top = (0 - STAGE_EDIT_TOP) * zoom;
+        const shift = mod(panX * zoom, pw);
+        for (let x = -shift - pw; x < W; x += pw) {
+          ctx.drawImage(src, 0, 0, src.width, src.height, x, top, pw, ph);
+        }
+      } else if (d.type === 'layer') {
+        const layer = d.item;
+        if (layer.kind === 'sky') {
+          const g = ctx.createLinearGradient(0, 0, 0, H);
+          g.addColorStop(0, '#14548f');
+          g.addColorStop(0.55, '#3f9ad6');
+          g.addColorStop(1, '#a7e2ff');
+          ctx.fillStyle = g;
+          ctx.fillRect(0, 0, W, H);
+        } else {
+          const src = this.layerCanvases[layer.kind];
+          if (!src) continue;
+          const sc = layer.scale || 1;
+          const pw = src.width * sc * zoom;
+          const ph = src.height * sc * zoom;
+          if (pw < 1 || ph < 1) continue;
+          const bottom = (layer.y - STAGE_EDIT_TOP) * zoom;
+          const top = bottom - ph;
+          const drift = layer.kind === 'clouds' ? time * 0.02 * weather.cloudSpeed : 0;
+          const offsetTex = panX * (layer.parallax || 0) + drift;
+          const shift = mod(offsetTex * sc * zoom, pw);
+          ctx.save();
+          ctx.globalAlpha = layer.kind === 'clouds' ? 0.9 : 1;
+          for (let x = -shift - pw; x < W; x += pw) {
+            ctx.drawImage(src, 0, 0, src.width, src.height, x, top, pw, ph);
+          }
+          ctx.restore();
+        }
+      } else if (d.type === 'prop') {
+        const item = d.item;
+        const prop = propStore.get(item.propId);
+        if (!prop) continue;
+        const src = this.getPropCanvas(prop.id);
+        if (!src) continue;
+        const sc = item.scale || 1;
+        const sx = (item.x - panX) * zoom;
+        const sy = (item.y - STAGE_EDIT_TOP) * zoom;
+        const dw = prop.width * sc * zoom;
+        const dh = prop.height * sc * zoom;
+        ctx.drawImage(src, 0, 0, prop.width, prop.height, sx - dw / 2, sy - dh, dw, dh);
+      }
+    }
+
+    drawWeather(ctx, 0, 0, W, H, stage.weather, time);
+
+    // Editor overlays: solid footprints, start and wave markers, selection.
+    for (const item of stage.props || []) {
+      if (!item.solid) continue;
+      const prop = propStore.get(item.propId);
+      if (!prop) continue;
+      const fp = obstacleFootprint(prop, item);
+      const sx = (fp.x - panX) * zoom;
+      const sy = (fp.y - STAGE_EDIT_TOP) * zoom;
+      const sw = fp.w * zoom;
+      const sh = fp.h * zoom;
+      ctx.fillStyle = 'rgba(251, 146, 60, 0.14)';
+      ctx.fillRect(sx - sw / 2, sy - sh / 2, sw, sh);
+      ctx.strokeStyle = 'rgba(251, 146, 60, 0.9)';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(sx - sw / 2, sy - sh / 2, sw, sh);
+    }
+
+    const sel = this.selection;
+    const start = stage.start;
+    if (start) {
+      const p = this.worldToScreen(start.x, start.y);
+      if (sel && sel.type === 'start') {
+        ctx.strokeStyle = COL.gold;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y - 12, 14, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#14532d';
+      ctx.strokeStyle = '#86efac';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y - 12, 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#86efac';
+      ctx.beginPath();
+      ctx.moveTo(p.x - 1, p.y - 19);
+      ctx.lineTo(p.x + 7, p.y - 15);
+      ctx.lineTo(p.x - 1, p.y - 11);
+      ctx.closePath();
+      ctx.fill();
+      this.drawMarkerLabel(ctx, 'START', p.x, p.y - 28, '#86efac');
+    }
+
+    for (let i = 0; i < stage.waves.length; i++) {
+      const w = stage.waves[i];
+      const p = this.worldToScreen(w.x, w.y);
+      const selected = sel && sel.type === 'wave' && sel.id === w.id;
+      if (selected) {
+        ctx.strokeStyle = COL.gold;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y - 12, 14, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#3b1d06';
+      ctx.strokeStyle = COL.orange;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y - 12, 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#fdba74';
+      ctx.font = 'bold 8px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(i + 1), p.x, p.y - 12);
+      this.drawMarkerLabel(ctx, `x${w.count}`, p.x + 13, p.y - 12, '#fdba74');
+    }
+
+    if (sel && sel.type === 'prop') {
+      const item = stage.props.find((x) => x.id === sel.id);
+      const prop = item && propStore.get(item.propId);
+      if (item && prop) {
+        const sc = item.scale || 1;
+        const sx = (item.x - panX) * zoom;
+        const sy = (item.y - STAGE_EDIT_TOP) * zoom;
+        const dw = prop.width * sc * zoom;
+        const dh = prop.height * sc * zoom;
+        ctx.strokeStyle = COL.gold;
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 4]);
+        ctx.strokeRect(sx - dw / 2 - 2, sy - dh - 2, dw + 4, dh + 4);
+        ctx.setLineDash([]);
+      }
+    }
+
+    if (this.tool !== 'move' && this.hoverWorld) {
+      const hw = this.hoverWorld;
+      if (this.tool === 'place-prop' && this.selectedPropId) {
+        const prop = propStore.get(this.selectedPropId);
+        const src = this.getPropCanvas(this.selectedPropId);
+        if (prop && src) {
+          const sc = defaultScaleForProp(prop.id);
+          const wx = clamp(hw.x, 0, stage.width);
+          const wy = clamp(hw.y, 0, LANE_MAX_Y);
+          const sx = (wx - panX) * zoom;
+          const sy = (wy - STAGE_EDIT_TOP) * zoom;
+          const dw = prop.width * sc * zoom;
+          const dh = prop.height * sc * zoom;
+          ctx.save();
+          ctx.globalAlpha = 0.55;
+          ctx.drawImage(src, 0, 0, prop.width, prop.height, sx - dw / 2, sy - dh, dw, dh);
+          ctx.restore();
+        }
+      } else {
+        const wx = clamp(hw.x, 40, stage.width - 40);
+        const wy = clamp(hw.y, LANE_MIN_Y, LANE_MAX_Y);
+        const p = this.worldToScreen(wx, wy);
+        ctx.strokeStyle = this.tool === 'place-start' ? '#86efac' : COL.orange;
+        ctx.lineWidth = 2;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.arc(p.x, p.y - 12, 10, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+
+    ctx.restore();
+    if (this.viewCanvas.texture.refresh) this.viewCanvas.texture.refresh();
+    this.redrawOverview();
+  }
+
+  drawMarkerLabel(ctx, text, x, y, color) {
+    ctx.save();
+    ctx.font = 'bold 9px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#0b111d';
+    ctx.strokeText(text, x, y + 4);
+    ctx.fillStyle = color;
+    ctx.fillText(text, x, y + 4);
+    ctx.restore();
+  }
+
+  redrawOverview() {
+    if (!this.overviewCanvas) return;
+    const stage = stageStore.stage;
+    const ctx = this.overviewCanvas.ctx;
+    const W = this.overviewCanvas.width;
+    const H = this.overviewCanvas.height;
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = '#0b1220';
+    ctx.fillRect(0, 0, W, H);
+    const mapX = (x) => 4 + (x / stage.width) * (W - 8);
+    const mapY = (y) => 4 + (clamp(y, 0, LANE_MAX_Y) / LANE_MAX_Y) * (H - 8);
+
+    ctx.fillStyle = '#1f2937';
+    ctx.fillRect(4, 4, W - 8, H - 8);
+
+    for (const p of stage.props || []) {
+      ctx.fillStyle = p.solid ? '#fb923c' : '#64748b';
+      ctx.fillRect(mapX(p.x) - 1, mapY(p.y) - 1, p.solid ? 3 : 2, p.solid ? 3 : 2);
+    }
+    for (const w of stage.waves || []) {
+      ctx.fillStyle = '#fb923c';
+      ctx.beginPath();
+      ctx.arc(mapX(w.x), mapY(w.y), 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (stage.start) {
+      ctx.fillStyle = '#86efac';
+      ctx.beginPath();
+      ctx.arc(mapX(stage.start.x), mapY(stage.start.y), 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    const vx0 = mapX(this.panX);
+    const vx1 = mapX(this.panX + this.viewWorldW);
+    ctx.fillStyle = 'rgba(242, 193, 78, 0.16)';
+    ctx.fillRect(vx0, 2, Math.max(4, vx1 - vx0), H - 4);
+    ctx.strokeStyle = COL.gold;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(vx0 + 0.5, 2.5, Math.max(4, vx1 - vx0) - 1, H - 5);
+    if (this.overviewCanvas.texture.refresh) this.overviewCanvas.texture.refresh();
+  }
+
+  // -------------------------------------------------------- pointer input
+
+  markDirty() {
+    this.viewDirty = true;
+  }
+
+  update(time) {
+    if (this.leaving) return;
+    const stage = stageStore.stage;
+    const animated =
+      stage.weather !== 'clear' ||
+      (stage.layers || []).some((l) => l.kind === 'clouds');
+    if (this.viewDirty || (animated && time - this.lastDraw >= 80)) {
+      this.viewDirty = false;
+      this.lastDraw = time;
+      this.redrawView(time);
+    }
+  }
+
+  panFromOverview(px) {
+    const ov = this.regions.overview;
+    const t = clamp((px - ov.x) / ov.w, 0, 1);
+    const stageX = t * stageStore.stage.width;
+    this.panX = clamp(stageX - this.viewWorldW / 2, 0, this.maxPan);
+    this.markDirty();
+  }
+
+  hitTestViewport(pointer) {
+    const stage = stageStore.stage;
+    const p = pointer;
+
+    // Markers first (start and waves).
+    const markerDist = (wx, wy) => {
+      const s = this.worldToScreen(wx, wy);
+      return Math.hypot(p.x - (this.viewBox.x + s.x), p.y - (this.viewBox.y + s.y - 12));
+    };
+    let bestWave = null;
+    let bestWaveD = 18;
+    for (const w of stage.waves || []) {
+      const d = markerDist(w.x, w.y);
+      if (d < bestWaveD) {
+        bestWaveD = d;
+        bestWave = w;
+      }
+    }
+    if (bestWave) return { type: 'wave', id: bestWave.id };
+    if (stage.start && markerDist(stage.start.x, stage.start.y) < 18) {
+      return { type: 'start', id: 'start' };
+    }
+
+    const world = this.screenToWorld(pointer.x, pointer.y);
+    const props = [...(stage.props || [])].sort((a, b) => b.depth - a.depth);
+    const slack = 4 / this.zoom;
+    for (const item of props) {
+      const prop = propStore.get(item.propId);
+      if (!prop) continue;
+      const sc = item.scale || 1;
+      const halfW = (prop.width * sc) / 2 + slack;
+      if (
+        world.x >= item.x - halfW &&
+        world.x <= item.x + halfW &&
+        world.y >= item.y - prop.height * sc - slack &&
+        world.y <= item.y + slack
+      ) {
+        return { type: 'prop', id: item.id };
+      }
+    }
+    return null;
+  }
+
+  selectItem(hit) {
+    this.selection = hit;
+    this.tool = 'move';
+    if (hit.type === 'prop') this.tab = 'props';
+    else this.tab = 'events';
+    haptic('tick');
+    this.rebuildPanel();
+    this.markDirty();
+  }
+
+  placeProp(wx, wy) {
+    const prop = propStore.get(this.selectedPropId);
+    if (!prop) return;
+    const stage = stageStore.stage;
+    const item = {
+      id: stageStore.newId('prop'),
+      propId: prop.id,
+      x: clamp(Math.round(wx), 0, stage.width),
+      y: clamp(Math.round(wy), 0, LANE_MAX_Y),
+      scale: defaultScaleForProp(prop.id),
+      depth: defaultDepthForProp(prop.id),
+      solid: false
+    };
+    stage.props.push(item);
+    this.selection = { type: 'prop', id: item.id };
+    this.tab = 'props';
+    this.tool = 'move';
+    haptic('impact');
+    this.rebuildPanel();
+    this.markDirty();
+  }
+
+  placeWave(wx, wy) {
+    const stage = stageStore.stage;
+    const wave = {
+      id: stageStore.newId('wave'),
+      x: clamp(Math.round(wx), 40, stage.width - 40),
+      y: clamp(Math.round(wy), LANE_MIN_Y, LANE_MAX_Y),
+      count: 1
+    };
+    stage.waves.push(wave);
+    this.selection = { type: 'wave', id: wave.id };
+    this.tab = 'events';
+    this.tool = 'move';
+    this.wavePage = 999;
+    haptic('impact');
+    this.rebuildPanel();
+    this.markDirty();
+  }
+
+  placeStart(wx, wy) {
+    const stage = stageStore.stage;
+    stage.start = {
+      x: clamp(Math.round(wx), 40, stage.width - 40),
+      y: clamp(Math.round(wy), LANE_MIN_Y, LANE_MAX_Y)
+    };
+    this.selection = { type: 'start', id: 'start' };
+    this.tab = 'events';
+    this.tool = 'move';
+    haptic('impact');
+    this.rebuildPanel();
+    this.markDirty();
+  }
+
+  onScenePointerDown(pointer) {
+    if (this.leaving) return;
+    const ov = this.regions.overview;
+    if (this.pointInRect(pointer.x, pointer.y, ov)) {
+      this.overviewDrag = { pointerId: pointer.id };
+      this.panFromOverview(pointer.x);
+      return;
+    }
+    const vb = this.viewBox;
+    if (!this.pointInRect(pointer.x, pointer.y, vb)) return;
+
+    const world = this.screenToWorld(pointer.x, pointer.y);
+    if (this.tool === 'place-prop') {
+      this.placeProp(world.x, world.y);
+      return;
+    }
+    if (this.tool === 'place-wave') {
+      this.placeWave(world.x, world.y);
+      return;
+    }
+    if (this.tool === 'place-start') {
+      this.placeStart(world.x, world.y);
+      return;
+    }
+
+    const hit = this.hitTestViewport(pointer);
+    if (hit) {
+      this.selectItem(hit);
+      if (hit.type === 'prop') {
+        const item = this.selectedProp();
+        if (item) {
+          this.drag = {
+            pointerId: pointer.id,
+            type: 'item',
+            offsetX: world.x - item.x,
+            offsetY: world.y - item.y
+          };
+        }
+      } else if (hit.type === 'wave') {
+        const wave = this.selectedWave();
+        if (wave) {
+          this.drag = {
+            pointerId: pointer.id,
+            type: 'item',
+            offsetX: world.x - wave.x,
+            offsetY: world.y - wave.y
+          };
+        }
+      } else if (hit.type === 'start') {
+        const start = stageStore.stage.start;
+        this.drag = {
+          pointerId: pointer.id,
+          type: 'item',
+          offsetX: world.x - start.x,
+          offsetY: world.y - start.y
+        };
+      }
+      return;
+    }
+
+    this.selection = null;
+    this.tool = 'move';
+    this.drag = {
+      pointerId: pointer.id,
+      type: 'pan',
+      startX: pointer.x,
+      startPan: this.panX
+    };
+    this.rebuildPanel();
+    this.markDirty();
+  }
+
+  onScenePointerMove(pointer) {
+    if (this.leaving) return;
+    if (this.overviewDrag && pointer.id === this.overviewDrag.pointerId && pointer.isDown) {
+      this.panFromOverview(pointer.x);
+      return;
+    }
+
+    if (this.drag && pointer.id === this.drag.pointerId && pointer.isDown) {
+      if (this.drag.type === 'pan') {
+        this.panX = clamp(
+          this.drag.startPan - (pointer.x - this.drag.startX) / this.zoom,
+          0,
+          this.maxPan
+        );
+        this.markDirty();
+        return;
+      }
+      const world = this.screenToWorld(pointer.x, pointer.y);
+      const stage = stageStore.stage;
+      if (this.selection && this.selection.type === 'prop') {
+        const item = this.selectedProp();
+        if (!item) return;
+        item.x = clamp(Math.round(world.x - this.drag.offsetX), 0, stage.width);
+        if (item.solid) {
+          item.y = clamp(
+            Math.round(world.y - this.drag.offsetY),
+            LANE_MIN_Y + 4,
+            LANE_MAX_Y - 4
+          );
+          item.depth = laneDepth(item.y);
+        } else {
+          item.y = clamp(Math.round(world.y - this.drag.offsetY), 0, LANE_MAX_Y);
+        }
+        this.markDirty();
+      } else if (this.selection && this.selection.type === 'wave') {
+        const wave = this.selectedWave();
+        if (!wave) return;
+        wave.x = clamp(Math.round(world.x - this.drag.offsetX), 40, stage.width - 40);
+        wave.y = clamp(Math.round(world.y - this.drag.offsetY), LANE_MIN_Y, LANE_MAX_Y);
+        this.markDirty();
+      } else if (this.selection && this.selection.type === 'start') {
+        stage.start.x = clamp(Math.round(world.x - this.drag.offsetX), 40, stage.width - 40);
+        stage.start.y = clamp(Math.round(world.y - this.drag.offsetY), LANE_MIN_Y, LANE_MAX_Y);
+        this.markDirty();
+      }
+      return;
+    }
+
+    if (this.tool !== 'move' && this.pointInRect(pointer.x, pointer.y, this.viewBox)) {
+      this.hoverWorld = this.screenToWorld(pointer.x, pointer.y);
+      this.markDirty();
+    } else if (this.hoverWorld) {
+      this.hoverWorld = null;
+      this.markDirty();
+    }
+  }
+
+  onScenePointerUp(pointer) {
+    if (this.overviewDrag && pointer.id === this.overviewDrag.pointerId) {
+      this.overviewDrag = null;
+    }
+    if (this.drag && pointer.id === this.drag.pointerId) {
+      const ended = this.drag;
+      this.drag = null;
+      if (
+        ended.type === 'item' &&
+        this.selection &&
+        (this.selection.type === 'wave' || this.selection.type === 'start')
+      ) {
+        this.rebuildPanel();
+      }
+    }
+  }
+}

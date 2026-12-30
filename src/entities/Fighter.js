@@ -1,8 +1,15 @@
-// Shared pixel character body: Arcade collision shape, shadow, facing and
-// frame-swapping helpers. Both the player and the enemy use the same 64x128
-// frame layout so their bodies and hurtboxes line up with the art.
+// Shared pixel character body: Arcade collision shape, shadow, facing,
+// depth scaling and frame-swapping helpers. Both the player and the enemy use
+// the same 64x128 frame layout so their bodies and hurtboxes line up with the
+// art.
 
-import { PHYSICS } from '../combat.js';
+import {
+  PHYSICS,
+  LANE_MIN_Y,
+  LANE_MAX_Y,
+  DEPTH_SCALE_MIN,
+  DEPTH_SCALE_MAX
+} from '../combat.js';
 
 export class Fighter extends Phaser.Physics.Arcade.Sprite {
   constructor(scene, x, y, kind, animSet, bodyWidth, bodyHeight) {
@@ -15,26 +22,63 @@ export class Fighter extends Phaser.Physics.Arcade.Sprite {
     scene.physics.add.existing(this);
 
     this.setOrigin(0.5, 1);
-    // The collision shape sits at the feet: 26x84 px inside the 64x128 cell.
+    // The collision shape sits at the feet so fighters on different depths can
+    // pass each other; the lane plane itself is kept inside the bounds below.
     this.body.setSize(bodyWidth, bodyHeight);
     this.body.setOffset(Math.round((64 - bodyWidth) / 2), 128 - bodyHeight);
     this.body.collideWorldBounds = true;
     this.body.allowGravity = false;
     this.body.maxVelocity.set(620, 920);
 
-    this.setDepth(20);
+    this.grounded = true;
+    this.groundY = Phaser.Math.Clamp(y, LANE_MIN_Y, LANE_MAX_Y);
+    this.depthScale = 1;
     this.facing = 1;
     this.state = 'idle';
     this.stateTime = 0;
-    this.grounded = true;
-    this.groundY = y;
     this.hitSet = new Set();
 
     this.shadow = scene.add
-      .ellipse(x, y + 4, 48, 13, 0x000000, 0.34)
+      .ellipse(x, this.groundY + 4, 48, 13, 0x000000, 0.34)
       .setDepth(8);
 
+    this.syncDepth();
     this.setFacing(1);
+    this.updateShadow();
+  }
+
+  /// How far toward the viewer (0 = by the houses, 1 = closest lane) this
+  /// fighter is standing.
+  depthNorm() {
+    return Phaser.Math.Clamp(
+      (this.groundY - LANE_MIN_Y) / (LANE_MAX_Y - LANE_MIN_Y),
+      0,
+      1
+    );
+  }
+
+  /// Apply the depth-based scale and draw order to the sprite.
+  syncDepth() {
+    const norm = this.depthNorm();
+    this.depthScale = DEPTH_SCALE_MIN + norm * (DEPTH_SCALE_MAX - DEPTH_SCALE_MIN);
+    this.setScale(this.depthScale);
+    this.setDepth(20 + norm * 0.9);
+  }
+
+  /// Move across the walkable lane, keeping within the street bounds. Returns
+  /// true when the fighter actually moved.
+  moveLane(dy) {
+    if (!Number.isFinite(dy) || dy === 0) return false;
+    const next = Phaser.Math.Clamp(this.groundY + dy, LANE_MIN_Y, LANE_MAX_Y);
+    if (Math.abs(next - this.groundY) < 0.001) return false;
+    this.groundY = next;
+    if (this.grounded && this.body && this.body.enable) {
+      const vx = this.body.velocity.x;
+      this.body.reset(this.x, next);
+      this.setVelocityX(vx);
+    }
+    this.syncDepth();
+    return true;
   }
 
   setFacing(dir) {
@@ -65,8 +109,9 @@ export class Fighter extends Phaser.Physics.Arcade.Sprite {
     if (!this.shadow || this.isDestroyed) return;
     const height = Math.max(0, this.groundY - this.y);
     const k = Phaser.Math.Clamp(1 - height / 150, 0.45, 1);
+    const depth = this.depthScale || 1;
     this.shadow.setPosition(this.x, this.groundY + 4);
-    this.shadow.setScale(k, k);
+    this.shadow.setScale(depth * k);
     this.shadow.setAlpha(0.34 * k);
   }
 

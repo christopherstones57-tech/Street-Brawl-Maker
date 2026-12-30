@@ -64,6 +64,32 @@ function buildSkyline(scene) {
   addTexture(scene, 'skyline', canvas);
 }
 
+function buildClouds(scene) {
+  const W = 256;
+  const H = 64;
+  const canvas = makeCanvas(W, H);
+  const ctx = canvas.getContext('2d');
+  const cloud = (cx, baseY, s) => {
+    const blocks = [
+      [-30, 4, 60, 7, '#bcd6ee'],
+      [-24, -3, 48, 8, '#e6f2ff'],
+      [-14, -10, 28, 8, '#ffffff'],
+      [2, -8, 24, 8, '#f4faff'],
+      [16, -2, 18, 7, '#e6f2ff'],
+      [-34, 8, 68, 5, '#9fc3e0']
+    ];
+    for (const [bx, by, bw, bh, color] of blocks) {
+      put(ctx, cx + bx * s, baseY + by * s, bw * s, bh * s, color);
+    }
+  };
+  ctx.globalAlpha = 0.9;
+  cloud(48, 34, 1);
+  cloud(140, 24, 1.2);
+  cloud(216, 40, 0.9);
+  ctx.globalAlpha = 1;
+  addTexture(scene, 'clouds', canvas);
+}
+
 function buildStreet(scene) {
   const W = 128;
   const H = 512;
@@ -171,6 +197,7 @@ function buildEffects(scene) {
 export function buildStageTextures(scene) {
   buildSky(scene);
   buildSkyline(scene);
+  buildClouds(scene);
   buildStreet(scene);
   buildEffects(scene);
 }

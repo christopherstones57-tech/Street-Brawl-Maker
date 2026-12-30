@@ -6,6 +6,8 @@ import {
   ATTACKS,
   PHYSICS,
   PLAYER,
+  LANE_MIN_Y,
+  LANE_MAX_Y,
   attackBox
 } from '../combat.js';
 import { PLAYER_FRAMES } from '../art/characterArt.js';
@@ -37,14 +39,14 @@ export class Player extends Fighter {
   reset(x, y) {
     this.scene.tweens.killTweensOf(this);
     this.setActive(true).setVisible(true);
-    this.setAngle(0).setAlpha(1).setScale(1);
+    this.setAngle(0).setAlpha(1);
     this.clearTint();
 
     this.body.enable = true;
     this.body.allowGravity = false;
     this.grounded = true;
-    this.groundY = y;
-    this.body.reset(x, y);
+    this.groundY = Phaser.Math.Clamp(y, LANE_MIN_Y, LANE_MAX_Y);
+    this.body.reset(x, this.groundY);
     this.body.setVelocity(0, 0);
 
     this.health = this.maxHealth;
@@ -57,7 +59,8 @@ export class Player extends Fighter {
     this.hitSet.clear();
     this.setFacing(1);
     this.playFrame(PLAYER_FRAMES.idle[0]);
-    this.shadow.setVisible(true).setAlpha(0.34).setScale(1);
+    this.syncDepth();
+    this.shadow.setVisible(true).setAlpha(0.34);
     this.updateShadow();
   }
 
@@ -140,6 +143,7 @@ export class Player extends Fighter {
 
     // Free on the ground or in a normal jump.
     const axis = Phaser.Math.Clamp(intent.axis || 0, -1, 1);
+    const axisY = Phaser.Math.Clamp(intent.axisY || 0, -1, 1);
     if (Math.abs(axis) > 0.15) this.setFacing(axis > 0 ? 1 : -1);
 
     if (intent.special && this.grounded && this.specials > 0) {
@@ -176,15 +180,26 @@ export class Player extends Fighter {
       return;
     }
 
-    if (Math.abs(axis) > 0.15) {
+    const movingX = Math.abs(axis) > 0.15;
+    const movingY = Math.abs(axisY) > 0.15;
+
+    if (movingY) {
+      this.moveLane(axisY * PHYSICS.depthSpeed * (delta / 1000));
+    }
+
+    if (movingX) {
       this.setVelocityX(axis * PHYSICS.playerSpeed);
+    } else {
+      this.setVelocityX(0);
+    }
+
+    if (movingX || movingY) {
       if (this.state !== 'run') {
         this.state = 'run';
         this.stateTime = 0;
       }
       this.playLoop('run', this.stateTime, 7);
     } else {
-      this.setVelocityX(0);
       if (this.state !== 'idle') {
         this.state = 'idle';
         this.stateTime = 0;

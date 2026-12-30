@@ -19,11 +19,17 @@ function readPad(pad) {
   else if (pressed(14)) axis = -1;
   else if (pressed(15)) axis = 1;
 
+  let axisY = 0;
+  if (Math.abs(ly) > 0.22) axisY = ly;
+  else if (pressed(12)) axisY = -1;
+  else if (pressed(13)) axisY = 1;
+
   const lt = axisValue(4);
   const rt = axisValue(5);
   return {
     axis,
-    jump: pressed(0) || pressed(12) || ly < -0.55,
+    axisY,
+    jump: pressed(0),
     kick: pressed(1),
     punch: pressed(2),
     flying: pressed(3),

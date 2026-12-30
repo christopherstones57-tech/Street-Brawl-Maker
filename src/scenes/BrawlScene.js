@@ -7,24 +7,31 @@ import {
   ATTACKS,
   ENEMY,
   GROUND_Y,
+  LANE_MIN_Y,
+  LANE_MAX_Y,
+  DEPTH_TOLERANCE,
   MAX_ACTIVE_ENEMIES,
   SCORE_KO,
   STAGE_WIDTH,
-  WAVE_SIZE,
   boxesOverlap,
   hurtBox
 } from '../combat.js';
-import { BUILDING_PROP_IDS, ROADSIDE_PROP_IDS, buildBuiltinProps } from '../art/propArt.js';
+import { buildBuiltinProps } from '../art/propArt.js';
 import { buildBuiltinCharacter } from '../art/characterArt.js';
 import { refreshCharacterTextures } from '../characters/characterRenderer.js';
 import { characterStore } from '../characters/characterStore.js';
 import { propStore } from '../props/propStore.js';
 import { propTextureKey, refreshPropTextures } from '../props/propRenderer.js';
+import { stageStore, obstacleFootprint } from '../stage/stageStore.js';
+import { weatherDef } from '../stage/weatherFx.js';
 import { readGamepad } from '../gamepad.js';
+import { startMusic, setMusicPaused } from '../audio/music.js';
 import { computeLayout } from '../layout.js';
 import { Enemy } from '../entities/Enemy.js';
 import { Player } from '../entities/Player.js';
 import { haptic } from '../haptics.js';
+
+const WAVE_TRIGGER_AHEAD = 190;
 
 export class BrawlScene extends Phaser.Scene {
   constructor() {
@@ -41,26 +48,38 @@ export class BrawlScene extends Phaser.Scene {
     if (!propStore.ready) {
       propStore.init(buildBuiltinProps());
     }
+    if (!stageStore.ready) {
+      stageStore.init();
+    }
     // Rebuild the runtime frames from the latest character sheets so edits
     // made in the character editor take effect in play mode.
     refreshCharacterTextures(this);
     refreshPropTextures(this);
 
+    this.stage = stageStore.stage;
+    this.weatherId = this.stage.weather || 'clear';
+    this.waves = [...(this.stage.waves || [])].sort((a, b) => a.x - b.x);
+    this.waveIndex = 0;
+    this.spawnQueue = [];
     this.phase = 'title';
     this.paused = false;
     this.padPrev = {};
     this.score = 0;
     this.killed = 0;
-    this.pendingSpawns = 0;
     this.runToken = 0;
     this.enemies = [];
     this.ignoreActionsUntil = 0;
     this.keyLeft = false;
     this.keyRight = false;
+    this.keyUp = false;
+    this.keyDown = false;
+    this.cloudDrift = 0;
 
     this.intent = {
       axis: 0,
+      axisY: 0,
       touchAxis: 0,
+      touchAxisY: 0,
       jump: false,
       punch: false,
       kick: false,
@@ -82,10 +101,15 @@ export class BrawlScene extends Phaser.Scene {
       false
     );
 
-    this.player = new Player(this, 220, GROUND_Y);
+    const start = this.stage.start || { x: 220, y: GROUND_Y };
+    this.player = new Player(this, start.x, start.y);
     this.enemyGroup = this.physics.add.group();
     this.physics.add.collider(this.player, this.enemyGroup);
     this.physics.add.collider(this.enemyGroup, this.enemyGroup);
+    if (this.obstacleGroup) {
+      this.physics.add.collider(this.player, this.obstacleGroup);
+      this.physics.add.collider(this.enemyGroup, this.obstacleGroup);
+    }
 
     this.cameras.main.setBackgroundColor(0x14548f);
 
@@ -100,23 +124,51 @@ export class BrawlScene extends Phaser.Scene {
     this.scene.launch('Hud');
     this.events.emit('state');
     this.emitHud();
+
+    const wantsPlaytest = this.registry.get('stagePlaytest') === true;
+    this.registry.set('stagePlaytest', false);
+    if (wantsPlaytest) {
+      this.time.delayedCall(90, () => {
+        if (this.phase === 'title') this.startRun();
+      });
+    }
   }
 
   buildStreet() {
-    // Sky gradient covers everything above the street.
-    this.add
-      .image(0, -1600, 'sky-grad')
-      .setOrigin(0, 0)
-      .setDisplaySize(STAGE_WIDTH, 1600)
-      .setDepth(-100);
+    const stage = this.stage;
+    this.parallaxLayers = [];
+    this.solidRects = [];
+    this.obstacleGroup = this.physics.add.staticGroup();
 
-    // Far skyline repeated along the street.
-    for (let x = 0; x < STAGE_WIDTH; x += 384) {
-      this.add
-        .image(x, 10, 'skyline')
-        .setOrigin(0, 1)
-        .setScale(3)
-        .setDepth(-90);
+    // Background layers with their own parallax speeds and depths.
+    const layers = [...(stage.layers || [])].sort((a, b) => a.depth - b.depth);
+    for (const layer of layers) {
+      const depth = layer.depth;
+      const scale = Number.isFinite(layer.scale) ? layer.scale : 1;
+      if (layer.kind === 'sky') {
+        const sprite = this.add
+          .image(0, 0, 'sky-grad')
+          .setOrigin(0, 0)
+          .setDepth(depth);
+        this.parallaxLayers.push({ kind: 'sky', layer, sprite });
+      } else if (layer.kind === 'clouds' || layer.kind === 'skyline') {
+        const key = layer.kind;
+        const source = this.textures.get(key).getSourceImage();
+        const naturalH = source && source.height ? source.height : key === 'clouds' ? 64 : 84;
+        const sprite = this.add
+          .tileSprite(0, layer.y, STAGE_WIDTH + 128, naturalH * scale, key)
+          .setOrigin(0, 1)
+          .setTileScale(scale, scale)
+          .setDepth(depth);
+        if (key === 'clouds') sprite.setAlpha(0.9);
+        this.parallaxLayers.push({
+          kind: key,
+          layer,
+          sprite,
+          naturalH,
+          scale
+        });
+      }
     }
 
     // Continuous sidewalk, curb and road strip.
@@ -129,49 +181,71 @@ export class BrawlScene extends Phaser.Scene {
       .setOrigin(0, 0)
       .setDepth(-31);
 
-    // Storefront row, overlapped edge to edge. Buildings come from the
-    // editable prop library so palette and pixel edits show up here.
-    const buildingIds = BUILDING_PROP_IDS.filter((id) => propStore.get(id));
-    let cursor = -44;
-    let i = 0;
-    while (buildingIds.length > 0 && cursor < STAGE_WIDTH + 80) {
-      const prop = propStore.get(buildingIds[i % buildingIds.length]);
-      const w = prop.width * 3;
-      this.add
-        .image(cursor + w / 2, 10, propTextureKey(prop.id))
+    // Placed street props and solid obstacles, rendered by depth.
+    const props = [...(stage.props || [])].sort((a, b) => a.depth - b.depth);
+    for (const item of props) {
+      const prop = propStore.get(item.propId);
+      if (!prop) continue;
+      const scale = item.scale || 1;
+      const depth = item.depth;
+      const sprite = this.add
+        .image(item.x, item.y, propTextureKey(prop.id))
         .setOrigin(0.5, 1)
-        .setScale(3)
-        .setDepth(-50 - (i % 2));
-      cursor += w - 10;
-      i++;
+        .setScale(scale)
+        .setDepth(depth);
+      if (item.solid) {
+        const fp = obstacleFootprint(prop, item);
+        const zone = this.add.rectangle(fp.x, fp.y, fp.w, fp.h, 0x000000, 0);
+        this.physics.add.existing(zone, true);
+        this.obstacleGroup.add(zone);
+        this.solidRects.push(fp);
+      }
+      sprite.setData('stageItemId', item.id);
     }
+  }
 
-    // Decorative roadside furniture along the curb, behind the fighters.
-    const roadsideIds = ROADSIDE_PROP_IDS.filter((id) => propStore.get(id));
-    if (roadsideIds.length > 0) {
-      let rx = 96;
-      let n = 0;
-      while (rx < STAGE_WIDTH - 40) {
-        const prop = propStore.get(roadsideIds[n % roadsideIds.length]);
-        if (prop) {
-          if (prop.id === 'parked-car') {
-            this.add
-              .image(rx, 62, propTextureKey(prop.id))
-              .setOrigin(0.5, 1)
-              .setScale(2)
-              .setDepth(-22);
-          } else {
-            this.add
-              .image(rx, 22, propTextureKey(prop.id))
-              .setOrigin(0.5, 1)
-              .setScale(2)
-              .setDepth(-24);
-          }
-        }
-        n++;
-        rx += 150 + (n % 3) * 28;
+  layoutParallaxLayers() {
+    if (!this.parallaxLayers) return;
+    const cam = this.cameras.main;
+    const view = cam.worldView;
+    for (const item of this.parallaxLayers) {
+      if (!item.sprite) continue;
+      if (item.kind === 'sky') {
+        item.sprite.setPosition(view.x - 8, view.y - 8);
+        item.sprite.setDisplaySize(view.width + 16, view.height + 16);
+      } else {
+        item.sprite.x = view.x - 16;
       }
     }
+  }
+
+  updateParallax(time, delta) {
+    if (!this.parallaxLayers) return;
+    const cam = this.cameras.main;
+    const view = cam.worldView;
+    const def = weatherDef(this.weatherId);
+    this.cloudDrift += delta * 0.02 * def.cloudSpeed;
+    for (const item of this.parallaxLayers) {
+      if (!item.sprite) continue;
+      if (item.kind === 'sky') {
+        item.sprite.setPosition(view.x - 8, view.y - 8);
+        item.sprite.setDisplaySize(view.width + 16, view.height + 16);
+      } else {
+        item.sprite.x = view.x - 16;
+        const parallax = item.layer.parallax || 0;
+        item.sprite.tilePositionX =
+          cam.scrollX * parallax + (item.kind === 'clouds' ? this.cloudDrift : 0);
+      }
+    }
+  }
+
+  obstacleAt(x, y) {
+    if (!this.solidRects) return null;
+    for (const r of this.solidRects) {
+      if (x < r.x - r.w / 2 - 14 || x > r.x + r.w / 2 + 14) continue;
+      if (y > r.y - r.h / 2 - 1 && y < r.y + r.h / 2 + 23) return r;
+    }
+    return null;
   }
 
   setupKeyboard() {
@@ -204,13 +278,11 @@ export class BrawlScene extends Phaser.Scene {
   pollKeyboard() {
     this.keyLeft = this.cursors.left.isDown || this.wasd.A.isDown;
     this.keyRight = this.cursors.right.isDown || this.wasd.D.isDown;
+    this.keyUp = this.cursors.up.isDown || this.wasd.W.isDown;
+    this.keyDown = this.cursors.down.isDown || this.wasd.S.isDown;
 
     const JustDown = Phaser.Input.Keyboard.JustDown;
-    if (
-      JustDown(this.cursors.space) ||
-      JustDown(this.wasd.W) ||
-      JustDown(this.cursors.up)
-    ) {
+    if (JustDown(this.cursors.space)) {
       this.intent.jump = true;
     }
     if (JustDown(this.actions.punch)) this.intent.punch = true;
@@ -235,19 +307,16 @@ export class BrawlScene extends Phaser.Scene {
     cam.setViewport(0, 0, layout.playW, layout.playH);
     cam.setZoom(layout.zoom);
 
-    // Keep the horizon around 38% down at the minimum view and let the tall
-    // sky and upper storeys fill a portrait phone's extra height.
-    const horizon = Phaser.Math.Clamp(
-      0.38 + (layout.viewH - 360) * 0.00036,
-      0.36,
-      0.7
-    );
+    // Keep the horizon around 58% down so the sky, clouds and skyline are
+    // visible above the street on both portrait and wide screens.
+    const horizon = 0.58;
     this.camTopY = -horizon * layout.viewH;
     cam.setBounds(0, this.camTopY, STAGE_WIDTH, layout.viewH);
 
     if (this.player) {
       cam.startFollow(this.player, true, 0.12, 0.12);
     }
+    this.layoutParallaxLayers();
   }
 
   onResize() {
@@ -267,7 +336,15 @@ export class BrawlScene extends Phaser.Scene {
   }
 
   enemiesLeft() {
-    return this.pendingSpawns + this.aliveCount();
+    return this.aliveCount() + this.spawnQueue.length + this.remainingUnactivated();
+  }
+
+  remainingUnactivated() {
+    let n = 0;
+    for (let i = this.waveIndex; i < this.waves.length; i++) {
+      n += Phaser.Math.Clamp(Math.round(this.waves[i].count || 1), 1, 5);
+    }
+    return n;
   }
 
   requestStart() {
@@ -281,6 +358,7 @@ export class BrawlScene extends Phaser.Scene {
   setPaused(value) {
     if (this.phase !== 'playing' || this.paused === value) return;
     this.paused = value;
+    setMusicPaused(value);
     if (value) {
       this.physics.world.pause();
       this.time.paused = true;
@@ -310,13 +388,15 @@ export class BrawlScene extends Phaser.Scene {
 
     this.score = 0;
     this.killed = 0;
-    this.pendingSpawns = WAVE_SIZE;
+    this.waveIndex = 0;
+    this.spawnQueue = [];
     this.phase = 'playing';
     this.paused = false;
     this.ignoreActionsUntil = this.time.now + 200;
 
     this.physics.world.resume();
-    this.player.reset(220, GROUND_Y);
+    const start = this.stage.start || { x: 220, y: GROUND_Y };
+    this.player.reset(start.x, start.y);
 
     const cam = this.cameras.main;
     cam.startFollow(this.player, true, 1, 1);
@@ -324,9 +404,12 @@ export class BrawlScene extends Phaser.Scene {
 
     this.clearActions();
     this.intent.touchAxis = 0;
+    this.intent.touchAxisY = 0;
+    setMusicPaused(false);
+    startMusic();
     this.emitHud();
     this.events.emit('state');
-    this.scheduleSpawns(500);
+    this.activateDueWaves();
   }
 
   endRun(phase) {
@@ -335,16 +418,18 @@ export class BrawlScene extends Phaser.Scene {
     this.paused = false;
     this.time.paused = false;
     this.physics.world.pause();
+    setMusicPaused(false);
     this.clearActions();
 
     if (phase === 'won' && this.player.state !== 'dead') {
       this.tweens.killTweensOf(this.player);
       this.player.grounded = true;
       this.player.body.allowGravity = false;
-      this.player.body.reset(this.player.x, GROUND_Y);
+      this.player.body.reset(this.player.x, this.player.groundY);
       this.player.state = 'idle';
       this.player.stateTime = 0;
       this.player.setAngle(0).setAlpha(1);
+      this.player.syncDepth();
       this.player.updateShadow();
     }
 
@@ -356,48 +441,69 @@ export class BrawlScene extends Phaser.Scene {
     const token = this.runToken;
     this.time.delayedCall(delay, () => {
       if (token !== this.runToken || this.phase !== 'playing' || this.paused) return;
-      this.spawnOne();
-      if (this.pendingSpawns > 0 && this.aliveCount() < MAX_ACTIVE_ENEMIES) {
+      this.spawnNextFromQueue();
+      if (this.spawnQueue.length > 0 && this.aliveCount() < MAX_ACTIVE_ENEMIES) {
         this.scheduleSpawns(620);
       }
     });
   }
 
-  pickSpawnX() {
-    const offsets = [340, 405, 280, -340, -405, -280];
-    const options = [];
-    for (const dx of offsets) {
-      const x = Math.round(this.player.x + dx);
-      if (x < 64 || x > STAGE_WIDTH - 64) continue;
-      if (
-        this.enemies.some(
-          (e) => e.state !== 'dead' && Math.abs(e.x - x) < 64
-        )
-      ) {
-        continue;
+  activateDueWaves() {
+    let activated = false;
+    while (this.waveIndex < this.waves.length) {
+      const wave = this.waves[this.waveIndex];
+      if (this.player.x >= wave.x - WAVE_TRIGGER_AHEAD) {
+        this.enqueueWave(wave);
+        this.waveIndex += 1;
+        activated = true;
+      } else {
+        break;
       }
-      options.push(x);
     }
-    if (options.length === 0) {
-      return Phaser.Math.Clamp(
-        Math.round(
-          this.player.x + (this.player.x < STAGE_WIDTH / 2 ? 360 : -360)
-        ),
-        64,
-        STAGE_WIDTH - 64
-      );
+    if (activated) {
+      this.emitHud();
+      if (this.spawnQueue.length > 0 && this.aliveCount() < MAX_ACTIVE_ENEMIES) {
+        this.scheduleSpawns(320);
+      }
     }
-    if (this.player.x < STAGE_WIDTH * 0.3) return Math.max(...options);
-    if (this.player.x > STAGE_WIDTH * 0.7) return Math.min(...options);
-    return options[Phaser.Math.Between(0, options.length - 1)];
   }
 
-  spawnOne() {
-    if (this.pendingSpawns <= 0) return;
-    if (this.aliveCount() >= MAX_ACTIVE_ENEMIES) return;
+  enqueueWave(wave) {
+    const count = Phaser.Math.Clamp(Math.round(wave.count || 1), 1, 5);
+    const ox = [-70, 70, -120, 120, 0];
+    const oy = [-16, 16, 0, -28, 28];
+    for (let i = 0; i < count; i++) {
+      this.spawnQueue.push({
+        x: Phaser.Math.Clamp(
+          Math.round(wave.x + ox[i % ox.length]),
+          64,
+          STAGE_WIDTH - 64
+        ),
+        y: Phaser.Math.Clamp(
+          Math.round((wave.y ?? GROUND_Y) + oy[i % oy.length]),
+          LANE_MIN_Y + 6,
+          LANE_MAX_Y - 6
+        )
+      });
+    }
+  }
 
-    const x = this.pickSpawnX();
-    const enemy = new Enemy(this, x, GROUND_Y);
+  allWavesCleared() {
+    return (
+      this.waveIndex >= this.waves.length &&
+      this.spawnQueue.length === 0 &&
+      this.aliveCount() === 0
+    );
+  }
+
+  spawnNextFromQueue() {
+    if (this.spawnQueue.length === 0) return false;
+    if (this.aliveCount() >= MAX_ACTIVE_ENEMIES) return false;
+
+    const spot = this.spawnQueue.shift();
+    const x = spot.x;
+    const lane = spot.y;
+    const enemy = new Enemy(this, x, lane);
     this.enemyGroup.add(enemy);
 
     // Re-assert the collision shape in case the physics group touched it.
@@ -408,6 +514,8 @@ export class BrawlScene extends Phaser.Scene {
     );
     enemy.body.collideWorldBounds = true;
     enemy.body.allowGravity = false;
+    enemy.body.reset(x, lane);
+    enemy.syncDepth();
 
     enemy.setAlpha(0);
     this.tweens.add({
@@ -418,12 +526,41 @@ export class BrawlScene extends Phaser.Scene {
     });
 
     this.enemies.push(enemy);
-    this.pendingSpawns -= 1;
     enemy.updateShadow();
     this.emitHud();
+    return true;
+  }
+
+  canEnemyAttack(enemy) {
+    if (this.phase !== 'playing') return false;
+    for (const other of this.enemies) {
+      if (other === enemy || other.state === 'dead') continue;
+      if (other.state === 'attack') return false;
+    }
+    return true;
+  }
+
+  /// Keep every live enemy inside the visible street and the walkable lane so
+  /// a knocked-back or retreating punk can never escape or become unreachable.
+  keepEnemyInArena(enemy) {
+    if (!enemy || enemy.state === 'dead' || !enemy.body || !enemy.body.enable) return;
+    const halfView = (this.layout ? this.layout.viewW : 560) / 2;
+    const limit = Math.max(160, halfView - 44);
+    let x = Phaser.Math.Clamp(enemy.x, 64, STAGE_WIDTH - 64);
+    x = Phaser.Math.Clamp(x, this.player.x - limit, this.player.x + limit);
+    const lane = Phaser.Math.Clamp(enemy.groundY, LANE_MIN_Y, LANE_MAX_Y);
+    if (Math.abs(x - enemy.x) > 0.5 || Math.abs(lane - enemy.groundY) > 0.5) {
+      const vx = enemy.body.velocity ? enemy.body.velocity.x : 0;
+      enemy.groundY = lane;
+      enemy.body.reset(x, lane);
+      enemy.setVelocityX(vx);
+      enemy.syncDepth();
+      enemy.updateShadow();
+    }
   }
 
   update(time, delta) {
+    this.updateParallax(time, delta);
     const pad = readGamepad();
     if (this.phase !== 'playing') {
       this.padPrev = pad ? { ...pad } : {};
@@ -456,13 +593,26 @@ export class BrawlScene extends Phaser.Scene {
     if (pad && pad.axis) axis += pad.axis;
     intent.axis = Phaser.Math.Clamp(axis, -1, 1);
 
+    let axisY = intent.touchAxisY;
+    if (this.keyUp) axisY -= 1;
+    if (this.keyDown) axisY += 1;
+    if (pad && pad.axisY) axisY += pad.axisY;
+    intent.axisY = Phaser.Math.Clamp(axisY, -1, 1);
+
     if (time < this.ignoreActionsUntil) this.clearActions();
 
     this.player.update(time, delta, intent);
     this.clearActions();
 
+    this.activateDueWaves();
+    if (this.waves.length === 0 && this.player.x >= STAGE_WIDTH - 90) {
+      this.endRun('won');
+      return;
+    }
+
     for (const enemy of this.enemies) {
       enemy.update(time, delta, this.player);
+      this.keepEnemyInArena(enemy);
     }
 
     this.resolveAttacks(time);
@@ -474,6 +624,7 @@ export class BrawlScene extends Phaser.Scene {
     if (playerAttack) {
       for (const enemy of this.enemies) {
         if (enemy.state === 'dead' || playerAttack.hitSet.has(enemy)) continue;
+        if (Math.abs(this.player.groundY - enemy.groundY) > DEPTH_TOLERANCE) continue;
         if (!boxesOverlap(playerAttack.box, hurtBox(enemy))) continue;
 
         playerAttack.hitSet.add(enemy);
@@ -483,17 +634,18 @@ export class BrawlScene extends Phaser.Scene {
         const heavy =
           this.player.state === 'special' ||
           playerAttack.def === ATTACKS.flyingKick;
+        const es = enemy.depthScale || 1;
 
         this.spawnHit(
-          enemy.x - this.player.facing * 8,
-          enemy.y - 62,
+          enemy.x - this.player.facing * 8 * es,
+          enemy.y - 62 * es,
           heavy || result.ko
         );
         haptic(result.ko || heavy ? 'impact' : 'tick');
         this.addScore(
           playerAttack.def.score + (result.ko ? SCORE_KO : 0),
           enemy.x,
-          enemy.y - 112,
+          enemy.y - 112 * es,
           result.ko
         );
         if (result.ko) this.onEnemyKO(enemy, heavy);
@@ -507,6 +659,7 @@ export class BrawlScene extends Phaser.Scene {
       if (enemy.state === 'dead') continue;
       const enemyAttack = enemy.currentAttackBox();
       if (!enemyAttack || enemyAttack.hitSet.has(this.player)) continue;
+      if (Math.abs(enemy.groundY - this.player.groundY) > DEPTH_TOLERANCE) continue;
       if (!boxesOverlap(enemyAttack.box, hurtBox(this.player))) continue;
 
       enemyAttack.hitSet.add(this.player);
@@ -623,8 +776,9 @@ export class BrawlScene extends Phaser.Scene {
 
   onEnemyWindup(enemy) {
     if (this.phase !== 'playing' || this.paused) return;
+    const s = enemy.depthScale || 1;
     const warn = this.add
-      .text(enemy.x, enemy.y - 108, '!', {
+      .text(enemy.x, enemy.y - 108 * s, '!', {
         fontFamily: 'system-ui, -apple-system, sans-serif',
         fontStyle: 'bold',
         fontSize: '28px',
@@ -661,14 +815,14 @@ export class BrawlScene extends Phaser.Scene {
       onComplete: () => this.removeEnemy(enemy)
     });
 
-    if (this.killed >= WAVE_SIZE) {
+    if (this.allWavesCleared()) {
       const token = this.runToken;
       this.time.delayedCall(1050, () => {
         if (token === this.runToken && this.phase === 'playing') {
           this.endRun('won');
         }
       });
-    } else if (this.pendingSpawns > 0) {
+    } else if (this.spawnQueue.length > 0) {
       this.scheduleSpawns(680);
     }
   }

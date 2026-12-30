@@ -1,10 +1,25 @@
-// The built-in street punk. Chases the player, telegraphs with a wind-up,
-// throws a punch, then backs off for a random cooldown. All enemies share this
-// one type and differ only in spawn side and cooldown rolls.
+// The built-in street punk. It follows the player across the street lane,
+// lines up in depth, telegraphs a wind-up, punches, and spaces itself out.
+// Repeated hits make it back away for a moment so it cannot be stun-locked,
+// and it also hops out of the way of nearby swings.
 
-import { ATTACKS, ENEMY, attackBox } from '../combat.js';
+import {
+  ATTACKS,
+  ENEMY,
+  STAGE_WIDTH,
+  LANE_MIN_Y,
+  LANE_MAX_Y,
+  attackBox
+} from '../combat.js';
 import { ENEMY_FRAMES } from '../art/characterArt.js';
 import { Fighter } from './Fighter.js';
+
+const PLAYER_ATTACK_STATES = new Set([
+  'punch',
+  'kick',
+  'special',
+  'flyingKick'
+]);
 
 export class Enemy extends Fighter {
   constructor(scene, x, y) {
@@ -22,6 +37,96 @@ export class Enemy extends Fighter {
     this.health = this.maxHealth;
     this.hurtTime = 260;
     this.attackCooldownUntil = 0;
+    this.hitStreak = 0;
+    this.lastHitAt = -9999;
+    this.retreatUntil = 0;
+    this.retreatDuration = 0;
+    this.retreatDirX = 1;
+    this.retreatTargetY = this.groundY;
+    this.nextDodgeAt = 0;
+    this.avoidLaneDir = 0;
+    this.avoidObstacle = null;
+  }
+
+  recentlyHit(time) {
+    return time - this.lastHitAt < 2600;
+  }
+
+  beginRetreat(time, player, duration) {
+    const awayX = player ? this.x - player.x : this.facing;
+    this.retreatDirX = awayX >= 0 ? 1 : -1;
+    if (this.x < 84 && this.retreatDirX < 0) this.retreatDirX = 1;
+    if (this.x > STAGE_WIDTH - 84 && this.retreatDirX > 0) this.retreatDirX = -1;
+
+    const playerLane = player ? player.groundY : this.groundY;
+    let target = this.groundY + (this.groundY >= playerLane ? 1 : -1) * Phaser.Math.Between(28, 56);
+    if (target < LANE_MIN_Y + 6 || target > LANE_MAX_Y - 6) {
+      target = playerLane + (playerLane < (LANE_MIN_Y + LANE_MAX_Y) / 2 ? 38 : -38);
+    }
+    this.retreatTargetY = Phaser.Math.Clamp(target, LANE_MIN_Y + 4, LANE_MAX_Y - 4);
+    this.retreatDuration = duration;
+    this.retreatUntil = time + duration;
+    this.state = 'retreat';
+    this.stateTime = 0;
+    this.attackCooldownUntil = Math.max(this.attackCooldownUntil, time + 360);
+  }
+
+  updateRetreat(time, delta, player) {
+    if (!player || player.state === 'dead') {
+      this.state = 'chase';
+      this.stateTime = 0;
+      this.setVelocityX(0);
+      return;
+    }
+
+    if (Math.abs(this.x - player.x) > 220) {
+      this.state = 'chase';
+      this.stateTime = 0;
+      this.setVelocityX(0);
+      this.attackCooldownUntil = Math.max(this.attackCooldownUntil, time + 180);
+      return;
+    }
+
+    if ((this.retreatDirX < 0 && this.x < 86) || (this.retreatDirX > 0 && this.x > STAGE_WIDTH - 86)) {
+      this.retreatDirX *= -1;
+    }
+
+    const dy = this.retreatTargetY - this.groundY;
+    if (Math.abs(dy) > 3) {
+      const step = Math.sign(dy) * Math.min(Math.abs(dy), ENEMY.retreatDepthSpeed * (delta / 1000));
+      this.moveLane(step);
+    }
+
+    const vx = this.retreatDirX * ENEMY.retreatSpeed;
+    this.setVelocityX(vx);
+    this.setFacing(player.x >= this.x ? 1 : -1);
+    this.playLoop('run', this.stateTime, 8.5);
+
+    if (this.stateTime >= this.retreatDuration || time >= this.retreatUntil) {
+      this.state = 'chase';
+      this.stateTime = 0;
+      this.setVelocityX(0);
+      this.hitStreak = 0;
+      this.attackCooldownUntil = Math.max(
+        this.attackCooldownUntil,
+        time + Phaser.Math.Between(260, 460)
+      );
+    }
+  }
+
+  startAttack(player) {
+    this.state = 'attack';
+    this.stateTime = 0;
+    this.hitSet.clear();
+    this.setVelocityX(0);
+    if (player) this.setFacing(player.x >= this.x ? 1 : -1);
+    this.playFrame(ENEMY_FRAMES.windup[0]);
+    if (this.scene.onEnemyWindup) this.scene.onEnemyWindup(this);
+  }
+
+  canStartAttack() {
+    if (this.scene.canEnemyAttack && !this.scene.canEnemyAttack(this)) return false;
+    return true;
   }
 
   update(time, delta, player) {
@@ -37,11 +142,21 @@ export class Enemy extends Fighter {
       this.setVelocityX(this.body.velocity.x * damp);
       this.playFrame(ENEMY_FRAMES.hurt[0]);
       if (this.stateTime >= this.hurtTime) {
-        this.state = 'chase';
-        this.stateTime = 0;
         this.setVelocityX(0);
-        this.attackCooldownUntil = time + 320;
+        if (time < this.retreatUntil) {
+          this.beginRetreat(time, player, this.retreatDuration);
+        } else {
+          this.state = 'chase';
+          this.stateTime = 0;
+        }
+        this.attackCooldownUntil = Math.max(this.attackCooldownUntil, time + 280);
       }
+      this.updateShadow();
+      return;
+    }
+
+    if (this.state === 'retreat') {
+      this.updateRetreat(time, delta, player);
       this.updateShadow();
       return;
     }
@@ -70,31 +185,108 @@ export class Enemy extends Fighter {
     }
 
     const dx = player.x - this.x;
+    const dy = player.groundY - this.groundY;
     const dist = Math.abs(dx);
-    this.setFacing(dx >= 0 ? 1 : -1);
+    const laneGap = Math.abs(dy);
+    if (dist > 4) this.setFacing(dx >= 0 ? 1 : -1);
 
-    if (dist > 54) {
-      this.setVelocityX(Math.sign(dx) * ENEMY.speed);
+    // A nearby swing makes the punk step back, especially if it was just hit.
+    const playerAttacking = PLAYER_ATTACK_STATES.has(player.state);
+    if (
+      playerAttacking &&
+      dist < 96 &&
+      laneGap <= 28 &&
+      time >= this.nextDodgeAt &&
+      (this.recentlyHit(time) || Math.random() < 0.35)
+    ) {
+      this.nextDodgeAt = time + Phaser.Math.Between(900, 1600);
+      this.beginRetreat(time, player, Phaser.Math.Between(320, 440));
+      this.updateShadow();
+      return;
+    }
+
+    const inRangeX = dist <= ENEMY.attackRangeX;
+    const inRangeY = laneGap <= ENEMY.attackLaneRange;
+
+    if (!inRangeX || !inRangeY) {
+      let vx = 0;
+      if (dist > 46) {
+        vx = Math.sign(dx) * ENEMY.speed;
+      } else if (dist < 34) {
+        vx = -Math.sign(dx) * ENEMY.speed * 0.6;
+      }
+
+      let movedY = false;
+      if (vx !== 0 && this.scene.obstacleAt) {
+        const dir = Math.sign(vx);
+        const ahead = this.scene.obstacleAt(this.x + dir * 30, this.groundY);
+        if (ahead && (!this.avoidObstacle || Math.abs(this.avoidObstacle.x - ahead.x) > 4)) {
+          const top = ahead.y - ahead.h / 2;
+          const bottom = ahead.y + ahead.h / 2 + 23;
+          const playerLane = player ? player.groundY : this.groundY;
+          const canTop = top >= LANE_MIN_Y;
+          const canBottom = bottom <= LANE_MAX_Y;
+          if (canTop && canBottom) {
+            this.avoidLaneDir =
+              Math.abs(playerLane - top) <= Math.abs(playerLane - bottom) ? -1 : 1;
+          } else {
+            this.avoidLaneDir = canBottom ? 1 : -1;
+          }
+          this.avoidObstacle = { x: ahead.x, w: ahead.w, dir };
+        }
+      }
+      if (this.avoidObstacle) {
+        const ob = this.avoidObstacle;
+        const passed =
+          ob.dir > 0
+            ? this.x > ob.x + ob.w / 2 + 16
+            : this.x < ob.x - ob.w / 2 - 16;
+        if (passed || vx === 0) {
+          this.avoidObstacle = null;
+          this.avoidLaneDir = 0;
+        } else {
+          const stillAhead = this.scene.obstacleAt
+            ? this.scene.obstacleAt(this.x + ob.dir * 30, this.groundY)
+            : null;
+          if (stillAhead) {
+            movedY = this.moveLane(
+              this.avoidLaneDir * ENEMY.depthSpeed * 1.3 * (delta / 1000)
+            );
+            if (this.groundY <= LANE_MIN_Y + 2) this.avoidLaneDir = 1;
+            else if (this.groundY >= LANE_MAX_Y - 2) this.avoidLaneDir = -1;
+          }
+        }
+      }
+      if (!this.avoidObstacle && laneGap > 4) {
+        const stepY =
+          Math.sign(dy) * Math.min(laneGap, ENEMY.depthSpeed * (delta / 1000));
+        movedY = this.moveLane(stepY) || movedY;
+      }
+      this.setVelocityX(vx);
+
       if (this.state !== 'chase') {
         this.state = 'chase';
         this.stateTime = 0;
       }
-      this.playLoop('run', this.stateTime, 6.5);
-    } else {
-      this.setVelocityX(0);
-      if (this.state !== 'chase') {
-        this.state = 'chase';
-        this.stateTime = 0;
-      }
-      if (time >= this.attackCooldownUntil) {
-        this.state = 'attack';
-        this.stateTime = 0;
-        this.hitSet.clear();
-        this.playFrame(ENEMY_FRAMES.windup[0]);
-        if (this.scene.onEnemyWindup) this.scene.onEnemyWindup(this);
+      if (Math.abs(vx) > 1 || movedY || laneGap > 4) {
+        this.playLoop('run', this.stateTime, 6.5);
       } else {
         this.playLoop('idle', this.stateTime, 2.2);
       }
+      this.updateShadow();
+      return;
+    }
+
+    // Lined up in both directions: wait for the attack turn, then swing.
+    this.setVelocityX(0);
+    if (this.state !== 'chase') {
+      this.state = 'chase';
+      this.stateTime = 0;
+    }
+    if (time >= this.attackCooldownUntil && this.canStartAttack()) {
+      this.startAttack(player);
+    } else {
+      this.playLoop('idle', this.stateTime, 2.2);
     }
     this.updateShadow();
   }
@@ -108,6 +300,11 @@ export class Enemy extends Fighter {
 
   takeHit(def, attacker) {
     if (this.state === 'dead') return { hit: false, ko: false };
+
+    const now = this.scene.time.now;
+    if (now - this.lastHitAt <= 1400) this.hitStreak += 1;
+    else this.hitStreak = 1;
+    this.lastHitAt = now;
 
     this.health -= def.damage;
     this.flash(0xffffff, 70);
@@ -131,6 +328,11 @@ export class Enemy extends Fighter {
     this.stateTime = 0;
     this.hurtTime = def.stun || 260;
     this.playFrame(ENEMY_FRAMES.hurt[0]);
+
+    if (this.hitStreak >= 2) {
+      this.retreatDuration = Phaser.Math.Between(ENEMY.retreatMin, ENEMY.retreatMax);
+      this.retreatUntil = now + this.retreatDuration;
+    }
     return { hit: true, ko: false };
   }
 }

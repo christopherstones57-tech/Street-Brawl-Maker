@@ -7,6 +7,7 @@ import { buildBuiltinProps } from '../art/propArt.js';
 import { buildStageTextures } from '../art/stageArt.js';
 import { characterStore } from '../characters/characterStore.js';
 import { propStore } from '../props/propStore.js';
+import { stageStore } from '../stage/stageStore.js';
 
 export class BootScene extends Phaser.Scene {
   constructor() {
@@ -22,6 +23,9 @@ export class BootScene extends Phaser.Scene {
     }
     if (!propStore.ready) {
       propStore.init(buildBuiltinProps());
+    }
+    if (!stageStore.ready) {
+      stageStore.init();
     }
     buildStageTextures(this);
     this.scene.start('Brawl');

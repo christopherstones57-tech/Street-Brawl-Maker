@@ -1,6 +1,6 @@
 [package]
 name = "street-brawl-maker"
-version = "0.3.0"
+version = "0.4.0"
 description = "Street Brawl Maker desktop app"
 edition = "2021"
 

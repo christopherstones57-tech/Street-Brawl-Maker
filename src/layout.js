@@ -16,7 +16,7 @@ export function computeLayout(width, height) {
   const playW = width;
   const playH = Math.max(160, height - bandH);
 
-  const rawZoom = Math.min(playW / 560, playH / 360);
+  const rawZoom = Math.min(playW / 560, playH / 520);
   const zoom = Phaser.Math.Clamp(rawZoom, 0.4, 2.4);
   const viewW = playW / zoom;
   const viewH = playH / zoom;

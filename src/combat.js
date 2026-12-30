@@ -5,11 +5,21 @@
 import { characterStore } from './characters/characterStore.js';
 
 export const STAGE_WIDTH = 3200;
-export const GROUND_Y = 112;
+
+// The walkable street plane. Fighters move left/right along x and up/down
+// across the lane between LANE_MIN_Y (near the houses) and LANE_MAX_Y (toward
+// the viewer), where the art scales up slightly for depth.
+export const LANE_MIN_Y = 86;
+export const LANE_MAX_Y = 186;
+export const GROUND_Y = 136;
+export const DEPTH_SCALE_MIN = 0.86;
+export const DEPTH_SCALE_MAX = 1.14;
+export const DEPTH_TOLERANCE = 30;
 
 export const PHYSICS = {
   gravity: 1150,
   playerSpeed: 190,
+  depthSpeed: 132,
   jumpVelocity: -450,
   flySpeed: 365,
   flyJump: -320
@@ -19,16 +29,23 @@ export const PLAYER = {
   maxHealth: 100,
   maxSpecials: 3,
   bodyWidth: 26,
-  bodyHeight: 84
+  bodyHeight: 22
 };
 
 export const ENEMY = {
   maxHealth: 42,
-  speed: 92,
-  attackCooldownMin: 520,
-  attackCooldownMax: 980,
+  speed: 96,
+  depthSpeed: 74,
+  retreatSpeed: 150,
+  retreatDepthSpeed: 120,
+  retreatMin: 560,
+  retreatMax: 900,
+  attackRangeX: 54,
+  attackLaneRange: 18,
+  attackCooldownMin: 560,
+  attackCooldownMax: 1050,
   bodyWidth: 26,
-  bodyHeight: 84
+  bodyHeight: 22
 };
 
 export const WAVE_SIZE = 5;
@@ -88,13 +105,14 @@ export const ATTACKS = {
 export const SCORE_KO = 300;
 
 // Place a character-local rectangle (from the feet origin, facing right) into
-// world space, mirroring it around the feet when the fighter faces left.
+// world space, mirroring it around the feet when the fighter faces left and
+// scaling it with the fighter's depth scale.
 function placeBox(fighter, rect) {
-  const x =
-    fighter.facing > 0
-      ? fighter.x + rect.x
-      : fighter.x - rect.x - rect.w;
-  return { x, y: fighter.y + rect.y, w: rect.w, h: rect.h };
+  const s = fighter.depthScale || 1;
+  const x = fighter.facing > 0
+    ? fighter.x + rect.x * s
+    : fighter.x - (rect.x + rect.w) * s;
+  return { x, y: fighter.y + rect.y * s, w: rect.w * s, h: rect.h * s };
 }
 
 function attackKeyForFighter(fighter) {
