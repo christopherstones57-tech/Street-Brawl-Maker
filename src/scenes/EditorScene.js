@@ -20,6 +20,7 @@ import {
   MIN_SHAPE,
   framePixelIndex,
   swapCharacterFrames,
+  deleteCharacterFrame,
   hexToRgb,
   rgbToHex,
   countPaletteColors,
@@ -539,6 +540,34 @@ export class EditorScene extends Phaser.Scene {
     }, 20);
   }
 
+  /// Delete the frame currently selected: later frames shift up one slot and
+  /// the character's frame count drops by one (a character keeps at least one).
+  deleteSelectedFrame() {
+    const char = characterStore.get(this.selectedCharId);
+    if (!char) return;
+    if (char.frameCount <= 1) {
+      this.showToast('KEEP AT LEAST 1 FRAME');
+      return;
+    }
+    const slot = this.selectedFrame;
+    if (!deleteCharacterFrame(char, slot)) return;
+    this.swapSource = null;
+    this.selectedFrame = Math.min(slot, char.frameCount - 1);
+    if (this.mode === 'shapes' && !ATTACK_BY_SLOT[this.selectedFrame]) {
+      this.mode = 'pixels';
+    }
+    this.previewSeq = previewSeqFor(char);
+    this.previewOffset = 0;
+    this.previewStep = 0;
+    this.previewClock = 0;
+    this.lastPreviewStep = -1;
+    this.stopInteraction();
+    playSfx('click');
+    haptic('impact');
+    this.buildUI();
+    this.showToast(`DELETED F${slot} - ${char.frameCount} FRAME${char.frameCount === 1 ? '' : 'S'} LEFT`);
+  }
+
   extraTexture(key, canvas) {
     if (this.textures.exists(key)) this.textures.remove(key);
     const texture = this.textures.addCanvas(key, canvas);
@@ -827,20 +856,22 @@ export class EditorScene extends Phaser.Scene {
       this.ui.boxesBtn = boxesBtn;
     }
 
-    // Second row: roster actions, imports and frame arranging.
-    const gap = 4;
-    const bw = Math.floor((region.w - gap * 3) / 4);
-    const bFont = bw < 64 ? 8 : 9;
+    // Second row: roster actions, imports, frame arranging and frame deletion.
+    const gap = 3;
+    const bw = Math.floor((region.w - gap * 4) / 5);
+    const bFont = bw < 62 ? 7 : bw < 80 ? 8 : 9;
     const actions = [
       { label: '+ NEW ENEMY', fn: () => this.createNewEnemy() },
       { label: 'IMPORT SPRITE', fn: () => this.openImportSpritePicker() },
       { label: 'IMPORT SHEET', fn: () => this.openSheetImportPicker() },
-      { label: this.arrangeMode ? 'ARRANGE ON' : 'ARRANGE', fn: () => this.toggleArrangeMode() }
+      { label: this.arrangeMode ? 'ARRANGE ON' : 'ARRANGE', fn: () => this.toggleArrangeMode() },
+      { label: 'DEL FRAME', fn: () => this.deleteSelectedFrame() }
     ];
     let bx = region.x;
     for (const a of actions) {
       const btn = this.addButton(bx, row2Y, bw, h, a.label, a.fn, bFont);
       if (a.label.startsWith('ARRANGE')) this.ui.arrangeBtn = btn;
+      if (a.label === 'DEL FRAME') this.ui.deleteFrameBtn = btn;
       bx += bw + gap;
     }
     if (this.ui.arrangeBtn) {

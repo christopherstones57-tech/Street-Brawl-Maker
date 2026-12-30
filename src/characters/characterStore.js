@@ -143,6 +143,32 @@ export function swapCharacterFrames(char, slotA, slotB) {
   }
 }
 
+/// Delete one frame from a character: every later frame shifts up one slot,
+/// the last slot is cleared and the character's frame count drops by one.
+/// Returns false when the character only has a single frame left.
+export function deleteCharacterFrame(char, slot) {
+  if (!char) return false;
+  const count = clampFrameCount(char.frameCount);
+  if (count <= 1) return false;
+  if (slot < 0 || slot >= count) return false;
+  const px = char.pixels;
+  for (let s = slot; s < count - 1; s++) {
+    for (let fy = 0; fy < FRAME_H; fy++) {
+      const srcRow = framePixelIndex(s + 1, 0, fy);
+      const dstRow = framePixelIndex(s, 0, fy);
+      for (let fx = 0; fx < FRAME_W; fx++) {
+        px[dstRow + fx] = px[srcRow + fx];
+      }
+    }
+  }
+  for (let fy = 0; fy < FRAME_H; fy++) {
+    const row = framePixelIndex(count - 1, 0, fy);
+    px.fill(0, row, row + FRAME_W);
+  }
+  char.frameCount = count - 1;
+  return true;
+}
+
 /// Re-pack a ten-frame sheet saved by an older version into the sixteen-frame
 /// layout, copying each old role to its new slot and leaving the extra frames
 /// empty. The sheet dimensions did not change, only the slot meaning.
