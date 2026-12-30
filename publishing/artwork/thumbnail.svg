@@ -1,0 +1,120 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0b1230"/>
+      <stop offset="0.55" stop-color="#32205a"/>
+      <stop offset="1" stop-color="#a93226"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="44%" r="58%">
+      <stop offset="0" stop-color="#ffd166" stop-opacity="0.55"/>
+      <stop offset="0.5" stop-color="#ff8a3c" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#ff8a3c" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="pixels" width="28" height="28" patternUnits="userSpaceOnUse">
+      <rect x="0" y="0" width="14" height="14" fill="#ffffff" opacity="0.035"/>
+      <rect x="14" y="14" width="14" height="14" fill="#ffffff" opacity="0.035"/>
+    </pattern>
+    <linearGradient id="redRibbon" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#e63946"/>
+      <stop offset="1" stop-color="#8f1d2c"/>
+    </linearGradient>
+    <linearGradient id="blueRibbon" x1="1" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2563eb"/>
+      <stop offset="1" stop-color="#172554"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1280" height="720" fill="url(#sky)"/>
+  <rect width="1280" height="720" fill="url(#pixels)"/>
+  <rect width="1280" height="720" fill="url(#glow)"/>
+
+  <!-- sunburst -->
+  <g fill="#ffd166" opacity="0.055" transform="translate(640 310)">
+    <polygon points="0,0 -34,-900 34,-900" transform="rotate(0)"/>
+    <polygon points="0,0 -34,-900 34,-900" transform="rotate(30)"/>
+    <polygon points="0,0 -34,-900 34,-900" transform="rotate(60)"/>
+    <polygon points="0,0 -34,-900 34,-900" transform="rotate(90)"/>
+    <polygon points="0,0 -34,-900 34,-900" transform="rotate(120)"/>
+    <polygon points="0,0 -34,-900 34,-900" transform="rotate(150)"/>
+    <polygon points="0,0 -34,-900 34,-900" transform="rotate(180)"/>
+    <polygon points="0,0 -34,-900 34,-900" transform="rotate(210)"/>
+    <polygon points="0,0 -34,-900 34,-900" transform="rotate(240)"/>
+    <polygon points="0,0 -34,-900 34,-900" transform="rotate(270)"/>
+    <polygon points="0,0 -34,-900 34,-900" transform="rotate(300)"/>
+    <polygon points="0,0 -34,-900 34,-900" transform="rotate(330)"/>
+  </g>
+
+  <!-- diagonal city colour ribbons -->
+  <polygon points="0,0 240,0 110,720 0,720" fill="url(#redRibbon)"/>
+  <polygon points="0,0 130,0 28,720 0,720" fill="#111827" opacity="0.5"/>
+  <polygon points="1280,0 1070,0 1180,720 1280,720" fill="url(#blueRibbon)"/>
+  <polygon points="1280,0 1170,0 1248,720 1280,720" fill="#050914" opacity="0.45"/>
+
+  <!-- skyline -->
+  <g fill="#09101f">
+    <rect x="0" y="548" width="150" height="172"/>
+    <rect x="142" y="588" width="116" height="132"/>
+    <rect x="250" y="520" width="150" height="200"/>
+    <rect x="392" y="576" width="92" height="144"/>
+    <rect x="478" y="602" width="122" height="118"/>
+    <rect x="592" y="568" width="112" height="152"/>
+    <rect x="698" y="610" width="132" height="110"/>
+    <rect x="822" y="534" width="146" height="186"/>
+    <rect x="960" y="586" width="104" height="134"/>
+    <rect x="1056" y="560" width="126" height="160"/>
+    <rect x="1174" y="594" width="106" height="126"/>
+  </g>
+  <g fill="#ffd166" opacity="0.7">
+    <rect x="270" y="544" width="12" height="16"/><rect x="302" y="544" width="12" height="16"/>
+    <rect x="270" y="580" width="12" height="16"/><rect x="334" y="580" width="12" height="16"/>
+    <rect x="848" y="560" width="12" height="16"/><rect x="886" y="560" width="12" height="16"/>
+    <rect x="848" y="596" width="12" height="16"/><rect x="922" y="596" width="12" height="16"/>
+    <rect x="1080" y="586" width="12" height="16"/><rect x="1124" y="620" width="12" height="16"/>
+    <rect x="618" y="592" width="12" height="16"/><rect x="656" y="592" width="12" height="16"/>
+    <rect x="166" y="612" width="10" height="14"/><rect x="214" y="612" width="10" height="14"/>
+  </g>
+
+  <!-- street band -->
+  <rect x="0" y="650" width="1280" height="70" fill="#0a0f1c"/>
+  <rect x="0" y="650" width="1280" height="5" fill="#f2c14e" opacity="0.65"/>
+  <g fill="#f2c14e" opacity="0.5">
+    <rect x="90" y="682" width="70" height="8"/><rect x="250" y="682" width="70" height="8"/>
+    <rect x="410" y="682" width="70" height="8"/><rect x="570" y="682" width="70" height="8"/>
+    <rect x="730" y="682" width="70" height="8"/><rect x="890" y="682" width="70" height="8"/>
+    <rect x="1050" y="682" width="70" height="8"/>
+  </g>
+
+  <!-- top badge -->
+  <g transform="translate(640 66)">
+    <rect x="-322" y="-28" width="644" height="56" rx="28" fill="#0b1020" stroke="#f2c14e" stroke-width="3"/>
+    <circle cx="-286" cy="0" r="9" fill="#e63946"/>
+    <circle cx="286" cy="0" r="9" fill="#38bdf8"/>
+    <text x="0" y="9" text-anchor="middle" font-size="25" font-weight="800" fill="#ffe066" letter-spacing="3">BEAT 'EM UP + CHARACTER EDITOR</text>
+  </g>
+
+  <!-- title -->
+  <text x="646" y="288" text-anchor="middle" font-size="138" font-weight="900" font-style="italic" fill="#260808" stroke="#260808" stroke-width="28" stroke-linejoin="round" letter-spacing="1">STREET BRAWL</text>
+  <text x="640" y="280" text-anchor="middle" font-size="138" font-weight="900" font-style="italic" fill="#ffe066" stroke="#7f1d1d" stroke-width="14" stroke-linejoin="round" letter-spacing="1">STREET BRAWL</text>
+  <text x="640" y="280" text-anchor="middle" font-size="138" font-weight="900" font-style="italic" fill="#ffe066" letter-spacing="1">STREET BRAWL</text>
+
+  <text x="646" y="486" text-anchor="middle" font-size="198" font-weight="900" font-style="italic" fill="#260808" stroke="#260808" stroke-width="32" stroke-linejoin="round" letter-spacing="4">MAKER</text>
+  <text x="640" y="478" text-anchor="middle" font-size="198" font-weight="900" font-style="italic" fill="#ffffff" stroke="#d7263d" stroke-width="16" stroke-linejoin="round" letter-spacing="4">MAKER</text>
+  <text x="640" y="478" text-anchor="middle" font-size="198" font-weight="900" font-style="italic" fill="#ffffff" letter-spacing="4">MAKER</text>
+
+  <!-- subtitle -->
+  <text x="640" y="532" text-anchor="middle" font-size="25" font-weight="800" fill="#fde68a">SIDE-SCROLLING STREET FIGHTING + PIXEL ANIMATION EDITOR</text>
+
+  <!-- feature pills -->
+  <g font-size="17" font-weight="800" text-anchor="middle">
+    <rect x="110" y="572" width="300" height="46" rx="12" fill="#0b1020" opacity="0.9" stroke="#38bdf8" stroke-width="2"/>
+    <text x="260" y="602" fill="#bae6fd">5 PUNKS · 6 MOVES</text>
+
+    <rect x="430" y="572" width="400" height="46" rx="12" fill="#0b1020" opacity="0.9" stroke="#f2c14e" stroke-width="2"/>
+    <text x="630" y="602" fill="#fde68a">256×512 SHEET · 10 FRAMES</text>
+
+    <rect x="850" y="572" width="320" height="46" rx="12" fill="#0b1020" opacity="0.9" stroke="#fb7185" stroke-width="2"/>
+    <text x="1010" y="602" fill="#fecdd3">256-COLOUR PALETTES</text>
+  </g>
+
+  <text x="640" y="642" text-anchor="middle" font-size="16" font-weight="700" fill="#e5e7eb">PAINT PIXELS · SWAP COLOURS · ONION-SKIN PREVIEW · DRAG HITBOXES &amp; HURTBOXES</text>
+</svg>

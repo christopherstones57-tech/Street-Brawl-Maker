@@ -109,3 +109,43 @@ jobs:
           else
             gh release create "$tag" out/Street-Brawl-Maker-Windows.exe out/Street-Brawl-Maker-HTML5.zip --target "$GITHUB_SHA" --title "Street Brawl Maker ${tag}" --notes "$notes"
           fi
+
+  artwork:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Render GameJolt artwork
+        run: |
+          set -e
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq librsvg2-bin
+          mkdir -p art-out
+          rsvg-convert -w 1280 -h 720 publishing/artwork/thumbnail.svg -o art-out/thumbnail-1280x720.png
+          rsvg-convert -w 1600 -h 400 publishing/artwork/header.svg -o art-out/header-1600x400.png
+          cp assets/icon.png art-out/icon-1024.png
+          ls -la art-out
+
+      - name: Upload GameJolt artwork artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Street-Brawl-Maker-GameJolt-Artwork
+          path: art-out/
+          if-no-files-found: error
+
+      - name: Publish artwork on the artwork branch
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        run: |
+          set -e
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan artwork
+          git rm -rf --cached . > /dev/null 2>&1 || true
+          find . -mindepth 1 -maxdepth 1 ! -name .git ! -name art-out -exec rm -rf {} +
+          cp art-out/* .
+          rm -rf art-out
+          printf 'GameJolt artwork for Street Brawl Maker, rendered from main.\n' > README.md
+          git add -A
+          git commit -m "GameJolt artwork from ${GITHUB_SHA}"
+          git push --force origin artwork

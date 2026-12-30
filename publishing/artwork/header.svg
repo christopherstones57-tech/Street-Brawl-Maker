@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="400" viewBox="0 0 1600 400" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b1230"/>
+      <stop offset="0.6" stop-color="#2c1a4a"/>
+      <stop offset="1" stop-color="#7f1d1d"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="82%" cy="50%" r="42%">
+      <stop offset="0" stop-color="#ffd166" stop-opacity="0.5"/>
+      <stop offset="1" stop-color="#ffd166" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="pixels" width="28" height="28" patternUnits="userSpaceOnUse">
+      <rect x="0" y="0" width="14" height="14" fill="#ffffff" opacity="0.035"/>
+      <rect x="14" y="14" width="14" height="14" fill="#ffffff" opacity="0.035"/>
+    </pattern>
+  </defs>
+
+  <rect width="1600" height="400" fill="url(#bg)"/>
+  <rect width="1600" height="400" fill="url(#pixels)"/>
+  <rect width="1600" height="400" fill="url(#glow)"/>
+
+  <g fill="#ffd166" opacity="0.06" transform="translate(1370 200)">
+    <polygon points="0,0 -26,-520 26,-520" transform="rotate(0)"/>
+    <polygon points="0,0 -26,-520 26,-520" transform="rotate(30)"/>
+    <polygon points="0,0 -26,-520 26,-520" transform="rotate(60)"/>
+    <polygon points="0,0 -26,-520 26,-520" transform="rotate(90)"/>
+    <polygon points="0,0 -26,-520 26,-520" transform="rotate(120)"/>
+    <polygon points="0,0 -26,-520 26,-520" transform="rotate(150)"/>
+    <polygon points="0,0 -26,-520 26,-520" transform="rotate(180)"/>
+    <polygon points="0,0 -26,-520 26,-520" transform="rotate(210)"/>
+    <polygon points="0,0 -26,-520 26,-520" transform="rotate(240)"/>
+    <polygon points="0,0 -26,-520 26,-520" transform="rotate(270)"/>
+    <polygon points="0,0 -26,-520 26,-520" transform="rotate(300)"/>
+    <polygon points="0,0 -26,-520 26,-520" transform="rotate(330)"/>
+  </g>
+
+  <polygon points="0,0 70,0 20,400 0,400" fill="#e63946" opacity="0.85"/>
+  <polygon points="1600,0 1530,0 1584,400 1600,400" fill="#2563eb" opacity="0.85"/>
+  <rect x="0" y="392" width="1600" height="8" fill="#f2c14e" opacity="0.65"/>
+
+  <!-- badge -->
+  <g transform="translate(64 44)">
+    <rect x="0" y="0" width="420" height="42" rx="21" fill="#0b1020" stroke="#f2c14e" stroke-width="2.5"/>
+    <text x="210" y="28" text-anchor="middle" font-size="19" font-weight="800" fill="#ffe066" letter-spacing="2">BEAT 'EM UP + CHARACTER EDITOR</text>
+  </g>
+
+  <!-- title block -->
+  <text x="72" y="178" font-size="106" font-weight="900" font-style="italic" fill="#260808" stroke="#260808" stroke-width="22" stroke-linejoin="round" letter-spacing="1">STREET BRAWL</text>
+  <text x="66" y="171" font-size="106" font-weight="900" font-style="italic" fill="#ffe066" stroke="#7f1d1d" stroke-width="11" stroke-linejoin="round" letter-spacing="1">STREET BRAWL</text>
+  <text x="66" y="171" font-size="106" font-weight="900" font-style="italic" fill="#ffe066" letter-spacing="1">STREET BRAWL</text>
+
+  <text x="70" y="292" font-size="118" font-weight="900" font-style="italic" fill="#260808" stroke="#260808" stroke-width="24" stroke-linejoin="round" letter-spacing="4">MAKER</text>
+  <text x="64" y="284" font-size="118" font-weight="900" font-style="italic" fill="#ffffff" stroke="#d7263d" stroke-width="12" stroke-linejoin="round" letter-spacing="4">MAKER</text>
+  <text x="64" y="284" font-size="118" font-weight="900" font-style="italic" fill="#ffffff" letter-spacing="4">MAKER</text>
+
+  <text x="540" y="272" font-size="21" font-weight="700" fill="#fde68a">SIDE-SCROLLING STREET FIGHTING</text>
+  <text x="540" y="302" font-size="21" font-weight="700" fill="#fde68a">+ A BUILT-IN PIXEL ANIMATION EDITOR</text>
+
+  <text x="66" y="360" font-size="18" font-weight="700" fill="#e5e7eb">256×512 SHEETS · 10 FRAMES · 256-COLOUR PALETTES · DRAGGABLE HITBOXES · WINDOWS + BROWSER</text>
+
+  <!-- emblem: sunburst + pixel hydrant -->
+  <g transform="translate(1408 196)">
+    <circle cx="0" cy="0" r="150" fill="#f2c14e" stroke="#111827" stroke-width="10"/>
+    <circle cx="0" cy="0" r="132" fill="#e63946" stroke="#7f1d1d" stroke-width="4"/>
+    <g fill="#ffe066" opacity="0.95">
+      <polygon points="0,-124 14,-40 96,-74 40,-10 112,34 34,36 56,112 0,56 -56,112 -34,36 -112,34 -40,-10 -96,-74 -14,-40"/>
+    </g>
+    <!-- blocky hydrant -->
+    <g stroke="#140f1c" stroke-width="7" stroke-linejoin="round">
+      <rect x="-42" y="28" width="84" height="20" rx="4" fill="#b91c1c"/>
+      <rect x="-30" y="-42" width="60" height="82" rx="8" fill="#e63946"/>
+      <rect x="-52" y="-14" width="22" height="34" rx="5" fill="#b91c1c"/>
+      <rect x="30" y="-14" width="22" height="34" rx="5" fill="#b91c1c"/>
+      <rect x="-18" y="-62" width="36" height="24" rx="8" fill="#b91c1c"/>
+      <rect x="-7" y="-78" width="14" height="18" rx="5" fill="#f2c14e"/>
+    </g>
+    <rect x="-16" y="-34" width="10" height="52" rx="4" fill="#ff9b9b" opacity="0.8"/>
+    <circle cx="0" cy="0" r="9" fill="#f2c14e" stroke="#140f1c" stroke-width="4"/>
+    <rect x="-50" y="-9" width="18" height="8" rx="3" fill="#f2c14e"/>
+    <rect x="32" y="-9" width="18" height="8" rx="3" fill="#f2c14e"/>
+  </g>
+</svg>
