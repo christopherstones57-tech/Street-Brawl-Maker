@@ -110,7 +110,7 @@
     <text x="260" y="602" fill="#bae6fd">5 PUNKS · 6 MOVES</text>
 
     <rect x="430" y="572" width="400" height="46" rx="12" fill="#0b1020" opacity="0.9" stroke="#f2c14e" stroke-width="2"/>
-    <text x="630" y="602" fill="#fde68a">256×512 SHEET · 10 FRAMES</text>
+    <text x="630" y="602" fill="#fde68a">256×512 SHEET · 16 FRAMES</text>
 
     <rect x="850" y="572" width="320" height="46" rx="12" fill="#0b1020" opacity="0.9" stroke="#fb7185" stroke-width="2"/>
     <text x="1010" y="602" fill="#fecdd3">256-COLOUR PALETTES</text>

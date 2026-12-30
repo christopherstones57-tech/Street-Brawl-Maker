@@ -85,9 +85,9 @@ export function drawFrame(ctx, charId, slot, dx, dy, dw, dh, alpha = 1) {
   ctx.restore();
 }
 
-/// Register/replace the ten runtime frame textures for every character in the
-/// project. Safe to call when no brawl sprites are alive (at boot and before a
-/// new run).
+/// Register/replace the sixteen runtime frame textures for every character in
+/// the project. Safe to call when no brawl sprites are alive (at boot and before
+/// a new run).
 export function refreshCharacterTextures(scene) {
   for (const charId of characterStore.ids()) {
     for (let slot = 0; slot < FRAME_COUNT; slot++) {

@@ -8,8 +8,10 @@ import {
   characterStore,
   SHEET_W,
   SHEET_H,
-  PALETTE_SIZE
+  PALETTE_SIZE,
+  migrateLegacySheet
 } from '../characters/characterStore.js';
+import { isBuiltinCharacterId } from '../characters/roster.js';
 import { propStore, PROP_MAX_SIZE } from '../props/propStore.js';
 import { stageStore } from '../stage/stageStore.js';
 import {
@@ -21,7 +23,7 @@ import { getSfxVolume, setSfxVolume } from '../audio/sfx.js';
 
 export const PROJECT_STORAGE_KEY = 'street-brawl-maker.project.v1';
 export const PROJECT_FORMAT = 'street-brawl-maker-project';
-export const PROJECT_FILE_VERSION = 1;
+export const PROJECT_FILE_VERSION = 2;
 export const PROJECT_FILE_NAME = 'street-brawl-maker-project.json';
 
 let highScore = 0;
@@ -146,9 +148,18 @@ function cloneStage(stage) {
 export function serializeProject() {
   const characters = characterStore.ids().map((id) => {
     const char = characterStore.get(id);
+    if (characterStore.isDefaultBuiltin(id, char)) {
+      return {
+        id: char.id,
+        name: char.name,
+        role: char.role,
+        default: true
+      };
+    }
     return {
       id: char.id,
       name: char.name,
+      role: char.role,
       pixels: encodePixels(char.pixels),
       palette: serializePalette(char.palette),
       shapes: cloneShapes(char.shapes)
@@ -182,24 +193,36 @@ export function serializeProject() {
   };
 }
 
-function prepareCharacters(list) {
+function prepareCharacters(list, legacy) {
   if (!Array.isArray(list)) return null;
   const out = [];
+  let sawDefault = false;
   for (const item of list) {
     if (!item || typeof item !== 'object') continue;
     const id = typeof item.id === 'string' ? item.id.trim() : '';
     if (!id || id.length > 60) continue;
-    const pixels = decodePixels(item.pixels, SHEET_W * SHEET_H);
+    // Old saves keep the old ten-frame built-ins; refresh those with the new
+    // sixteen-frame cast while carrying custom characters over.
+    if (legacy && isBuiltinCharacterId(id)) continue;
+    // An untouched built-in is rebuilt from its shipped sheet on load.
+    if (!legacy && item.default === true && isBuiltinCharacterId(id)) {
+      sawDefault = true;
+      continue;
+    }
+    let pixels = decodePixels(item.pixels, SHEET_W * SHEET_H);
     if (!pixels) continue;
+    if (legacy) pixels = migrateLegacySheet(pixels);
     out.push({
       id,
       name: typeof item.name === 'string' ? item.name : '',
+      role: typeof item.role === 'string' ? item.role : undefined,
       pixels,
       palette: restorePalette(item.palette),
       shapes: cloneShapes(item.shapes)
     });
   }
-  return out.length > 0 ? out : null;
+  if (legacy) return out;
+  return out.length > 0 || sawDefault ? out : null;
 }
 
 function prepareProps(list) {
@@ -269,7 +292,8 @@ export function applyProject(data) {
   ) {
     return { ok: false, error: 'That project file is missing its stage.' };
   }
-  const characters = prepareCharacters(data.characters);
+  const legacy = data.version < 2;
+  const characters = prepareCharacters(data.characters, legacy);
   if (!characters) {
     return { ok: false, error: 'That project file has no readable characters.' };
   }
@@ -430,7 +454,7 @@ export function projectSummary() {
   const stage = stageStore.stage;
   return {
     characters: chars.length,
-    customCharacters: chars.filter((id) => id.startsWith('char-custom-')).length,
+    customCharacters: chars.filter((id) => !characterStore.isBuiltin(id)).length,
     props: props.length,
     customProps: props.filter((id) => id.startsWith('prop-custom-')).length,
     waves: stage && Array.isArray(stage.waves) ? stage.waves.length : 0,

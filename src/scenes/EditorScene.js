@@ -1,11 +1,14 @@
-// Character animation editor. Edits the two built-in fighters' indexed 256x512
-// sheets (ten 64x128 frames in a 4x4 grid), their 256-slot palettes and the
-// hit/hurt boxes on their punch, kick, flying kick and special frames. All
-// changes stay in the character store and are picked up by the brawl when the
-// editor hands back to the game.
+// Character animation editor. Edits every character's indexed 256x512 sheet
+// (sixteen 64x128 frames in a 4x4 grid), its 256-slot palette and the attack
+// hit/hurt boxes. A roster picker switches between the player, the sixteen
+// enemies, the five bosses and any characters made or imported here. New
+// enemies can be created, single sprites or whole sprite sheets can be
+// imported into the sheet and frames can be rearranged by swapping them.
 
 import {
   characterStore,
+  SHEET_W,
+  SHEET_H,
   FRAME_W,
   FRAME_H,
   FRAME_COUNT,
@@ -16,13 +19,16 @@ import {
   SHAPE_VIEW,
   MIN_SHAPE,
   framePixelIndex,
+  swapCharacterFrames,
   hexToRgb,
   rgbToHex,
   countPaletteColors,
   findFreePaletteSlot
 } from '../characters/characterStore.js';
 import { drawFrame } from '../characters/characterRenderer.js';
-import { buildBuiltinCharacter } from '../art/characterArt.js';
+import { ensureCharacterStore } from '../art/characterArt.js';
+import { canvasToIndexed } from '../props/quantize.js';
+import { cellRect } from '../props/imageImport.js';
 import { saveProject } from '../project/projectStore.js';
 import { playSfx } from '../audio/sfx.js';
 import { haptic } from '../haptics.js';
@@ -31,8 +37,9 @@ const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
 const PAGE_SIZE = 32;
 const PALETTE_PAGES = PALETTE_SIZE / PAGE_SIZE;
 
-const PREVIEW_SEQUENCE = [0, 9, 1, 2, 1, 2, 3, 4, 5, 6, 7, 8];
+const PREVIEW_SEQUENCE = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
 const PREVIEW_STEP_MS = 150;
+const TOOLS_H = 68;
 
 const COL = {
   bg: 0x0b111d,
@@ -65,17 +72,26 @@ export class EditorScene extends Phaser.Scene {
     if (this.tool === undefined) this.tool = 'draw';
     if (this.brush === undefined) this.brush = 1;
     if (this.shapeTarget === undefined) this.shapeTarget = 'hitbox';
-    if (!characterStore.ready) {
-      characterStore.init({
-        player: buildBuiltinCharacter('player'),
-        enemy: buildBuiltinCharacter('enemy')
-      });
-    }
+    if (this.rosterOpen === undefined) this.rosterOpen = false;
+    if (this.rosterPage === undefined) this.rosterPage = 0;
+    if (this.arrangeMode === undefined) this.arrangeMode = false;
+    if (this.swapSource === undefined) this.swapSource = null;
+    if (this.sheetPending === undefined) this.sheetPending = null;
+    ensureCharacterStore();
+    if (!characterStore.get(this.selectedCharId)) this.selectedCharId = 'player';
   }
 
   create() {
     this.leaving = false;
+    this.alive = true;
     this.root = null;
+    this.modalRoot = null;
+    this.extraTextureKeys = [];
+    this.rosterOpen = false;
+    this.rosterPage = 0;
+    this.arrangeMode = false;
+    this.swapSource = null;
+    this.sheetPending = null;
     this.ui = {};
     this.previewSeq = PREVIEW_SEQUENCE;
     this.previewClock = 0;
@@ -107,12 +123,17 @@ export class EditorScene extends Phaser.Scene {
   }
 
   cleanup() {
+    this.alive = false;
     this.input.off('pointerdown', this.onScenePointerDown, this);
     this.input.off('pointermove', this.onScenePointerMove, this);
     this.input.off('pointerup', this.onScenePointerUp, this);
     this.input.off('pointerupoutside', this.onScenePointerUp, this);
     this.input.keyboard.off('keydown-ESC', this.onEscape, this);
     this.scale.off('resize', this.onResize, this);
+    if (this.importInput && this.importInput.parentNode) {
+      this.importInput.parentNode.removeChild(this.importInput);
+    }
+    this.importInput = null;
     this.destroyRoot();
     this.removeEditorTextures();
   }
@@ -145,11 +166,18 @@ export class EditorScene extends Phaser.Scene {
       this.root.destroy();
       this.root = null;
     }
+    if (this.modalRoot) {
+      this.modalRoot.removeAll(true);
+      this.modalRoot.destroy();
+      this.modalRoot = null;
+    }
   }
 
   removeEditorTextures() {
-    const keys = ['editor-view', 'editor-preview'];
+    const keys = ['editor-view', 'editor-preview', 'editor-sheet-src'];
     for (let i = 0; i < FRAME_COUNT; i++) keys.push(`editor-thumb-${i}`);
+    for (const key of this.extraTextureKeys || []) keys.push(key);
+    this.extraTextureKeys = [];
     for (const key of keys) {
       if (this.textures.exists(key)) this.textures.remove(key);
     }
@@ -239,20 +267,20 @@ export class EditorScene extends Phaser.Scene {
 
       this.regions.wide = true;
       this.regions.left = { x: margin, y: bodyY, w: leftW, h: bodyH };
-      this.regions.tools = { x: centerX, y: bodyY, w: centerW, h: 38 };
+      this.regions.tools = { x: centerX, y: bodyY, w: centerW, h: TOOLS_H };
       this.regions.center = {
         x: centerX,
-        y: bodyY + 44,
+        y: bodyY + TOOLS_H + 6,
         w: centerW,
-        h: Math.max(100, bodyH - 44)
+        h: Math.max(100, bodyH - TOOLS_H - 6)
       };
       this.regions.right = { x: w - margin - rightW, y: bodyY, w: rightW, h: bodyH };
     } else {
-      const previewH = Phaser.Math.Clamp(Math.round(h * 0.17), 128, 146);
+      const previewH = Phaser.Math.Clamp(Math.round(h * 0.17), 108, 146);
       const previewY = topH + gap;
-      const toolsH = 38;
+      const toolsH = TOOLS_H;
       const toolsY = previewY + previewH + gap;
-      const paletteH = Phaser.Math.Clamp(Math.round(h * 0.215), 154, 184);
+      const paletteH = Phaser.Math.Clamp(Math.round(h * 0.2), 142, 184);
       const paletteY = h - paletteH - margin;
       const canvasY = toolsY + toolsH + gap;
       const canvasH = Math.max(100, paletteY - gap - canvasY);
@@ -297,6 +325,9 @@ export class EditorScene extends Phaser.Scene {
     this.redrawPreview();
     if (this.mode === 'pixels') this.redrawPixelView();
     else this.redrawShapeView();
+
+    if (this.rosterOpen) this.buildRosterModal();
+    else if (this.sheetPending) this.buildSheetImportModal();
   }
 
   // --------------------------------------------------------------- top bar
@@ -308,45 +339,78 @@ export class EditorScene extends Phaser.Scene {
     this.root.add(this.add.rectangle(0, 0, w, topH, 0x101827, 1).setOrigin(0, 0));
     this.root.add(this.add.rectangle(0, topH - 2, w, 2, COL.gold, 0.9).setOrigin(0, 0));
 
-    const back = this.addButton(6, 6, 54, 32, 'BACK', () => this.finishEditor(), 11);
+    const back = this.addButton(6, 6, 48, 32, 'BACK', () => this.finishEditor(), 10);
     back.rect.setStrokeStyle(2, COL.gold, 0.9);
     back.text.setColor('#fde68a');
     this.ui.backBtn = back;
 
-    const tabs = characterStore.ids();
-    const infoReserve = w >= 720 ? 330 : w >= 430 ? 200 : 104;
-    const tabGap = 6;
-    const availTabW = Math.max(40, w - 66 - infoReserve - 8 - tabGap * Math.max(0, tabs.length - 1));
-    const tabW = Math.max(36, Math.min(66, Math.floor(availTabW / Math.max(1, tabs.length))));
-    const tabFont = tabW < 46 ? 8 : tabW < 58 ? 10 : 12;
-    let x = 66;
-    this.ui.charTabs = {};
-    for (const id of tabs) {
-      const char = characterStore.get(id);
-      if (!char) continue;
-      const selected = id === this.selectedCharId;
-      const label = char.name.length > 8 ? char.name.slice(0, 8) : char.name;
-      const btn = this.addButton(x, 6, tabW, 32, label, () => this.selectCharacter(id), tabFont);
-      if (selected) {
-        const fill = id === 'player' ? 0x8f1d2c : id === 'enemy' ? 0x4c1d95 : 0x115e59;
-        const stroke = id === 'player' ? 0xfca5a5 : id === 'enemy' ? 0xc4b5fd : 0x99f6e4;
-        btn.rect.setFillStyle(fill, 1);
-        btn.rect.setStrokeStyle(2, stroke, 1);
-        btn.text.setColor('#ffffff');
-      }
-      this.ui.charTabs[id] = btn;
-      x += tabW + tabGap;
-    }
+    const infoReserve = w >= 720 ? 356 : 0;
+    const controlsRight = w - 8 - infoReserve;
+    const arrowW = 26;
+    const prevBtn = this.addButton(60, 6, arrowW, 32, '<', () => this.cycleCharacter(-1), 13);
+    const nextX = controlsRight - arrowW;
+    const nextBtn = this.addButton(nextX, 6, arrowW, 32, '>', () => this.cycleCharacter(1), 13);
+    const nameX = 60 + arrowW + 4;
+    const nameW = Math.max(64, nextX - 4 - nameX);
+    const char = characterStore.get(this.selectedCharId);
+    const label = char ? char.name : 'CHARACTER';
+    const shortLabel = label.length > 12 ? label.slice(0, 12) : label;
+    const nameBtn = this.addButton(nameX, 6, nameW, 32, shortLabel, () => this.openRoster(), 11);
+    nameBtn.rect.setFillStyle(0x1b2740, 1);
+    nameBtn.rect.setStrokeStyle(1, COL.gold, 0.85);
+    nameBtn.text.setColor('#fde68a');
+    this.ui.charNameBtn = nameBtn;
+    this.ui.charPrevBtn = prevBtn;
+    this.ui.charNextBtn = nextBtn;
 
-    let info = '256x512 | 10F';
-    if (w >= 720) info = 'CHARACTER EDITOR | 256x512 SHEET | 4x4 GRID | 10 FRAMES';
-    else if (w >= 430) info = 'EDITOR | 256x512 | 4x4 | 10F';
-    const infoText = this.makeText(w - 8, topH / 2, info, {
-      fontStyle: 'bold',
-      fontSize: w >= 720 ? '11px' : '10px',
-      color: '#94a3b8'
-    }).setOrigin(1, 0.5);
-    this.root.add(infoText);
+    let info = '256x512 | 16F';
+    if (w >= 720) info = '256x512 SHEET | 4x4 GRID | 16 FRAMES';
+    else if (w >= 520) info = 'EDITOR | 256x512 | 16F';
+    if (infoReserve > 0 || w >= 520) {
+      const roleLabel = char
+        ? char.role === 'player'
+          ? 'PLAYER'
+          : char.role === 'boss'
+            ? 'BOSS'
+            : 'ENEMY'
+        : '';
+      const infoText = this.makeText(w - 8, topH / 2, roleLabel ? `${roleLabel} | ${info}` : info, {
+        fontStyle: 'bold',
+        fontSize: w >= 720 ? '11px' : '10px',
+        color: '#94a3b8'
+      }).setOrigin(1, 0.5);
+      this.root.add(infoText);
+    }
+  }
+
+  extraTexture(key, canvas) {
+    if (this.textures.exists(key)) this.textures.remove(key);
+    const texture = this.textures.addCanvas(key, canvas);
+    this.extraTextureKeys.push(key);
+    return texture;
+  }
+
+  openRoster() {
+    this.rosterOpen = true;
+    this.sheetPending = null;
+    this.stopInteraction();
+    haptic('tick');
+    this.buildUI();
+  }
+
+  closeRoster() {
+    this.rosterOpen = false;
+    this.stopInteraction();
+    this.buildUI();
+  }
+
+  cycleCharacter(delta) {
+    const ids = characterStore.ids();
+    if (ids.length === 0) return;
+    const idx = Math.max(0, ids.indexOf(this.selectedCharId));
+    const next = ids[(idx + delta + ids.length) % ids.length];
+    this.rosterOpen = false;
+    this.selectCharacter(next);
   }
 
   // -------------------------------------------- preview loop + frame rail
@@ -463,21 +527,21 @@ export class EditorScene extends Phaser.Scene {
     this.ui.onionBtn = onionBtn;
     this.refreshOnionButton();
 
-    // Ten frame thumbnails, row-major slots 0..9 of the 4x4 sheet.
+    // Sixteen frame thumbnails, row-major slots 0..15 of the 4x4 sheet.
     for (let slot = 0; slot < FRAME_COUNT; slot++) {
       const tex = this.createEditorCanvas(`editor-thumb-${slot}`, FRAME_W, FRAME_H);
       this.ui.thumbs[slot] = tex;
     }
 
-    const cols = framesBox.w >= 480 ? 10 : 5;
-    const rows = FRAME_COUNT / cols;
+    const cols = 8;
+    const rows = 2;
     const gap = 4;
     const labelH = 11;
     const maxW = Math.floor((framesBox.w - gap * (cols - 1)) / cols);
     const maxH = Math.floor(
       (framesBox.h - gap * (rows - 1) - rows * labelH) / (rows * 2)
     );
-    const cellW = Math.max(16, Math.min(maxW, maxH, 48));
+    const cellW = Math.max(11, Math.min(maxW, maxH, 48));
     const cellH = cellW * 2 + labelH;
     const gridW = cols * cellW + gap * (cols - 1);
     const gridH = rows * cellH + gap;
@@ -490,6 +554,7 @@ export class EditorScene extends Phaser.Scene {
       const x = gx + cc * (cellW + gap);
       const y = gy + rr * (cellH + gap);
       const selected = slot === this.selectedFrame;
+      const swapPick = this.arrangeMode && this.swapSource === slot;
 
       const cell = this.add
         .rectangle(
@@ -497,17 +562,22 @@ export class EditorScene extends Phaser.Scene {
           y + cellH / 2,
           cellW,
           cellH,
-          selected ? 0x263654 : 0x101827,
+          swapPick ? 0x0c4a6e : selected ? 0x263654 : 0x101827,
           1
         )
-        .setStrokeStyle(selected ? 2 : 1, selected ? COL.gold : COL.border, 1);
+        .setStrokeStyle(
+          swapPick || selected ? 2 : 1,
+          swapPick ? COL.hurt : selected ? COL.gold : COL.border,
+          1
+        );
       cell.setInteractive(
         new Phaser.Geom.Rectangle(0, 0, cellW, cellH),
         Phaser.Geom.Rectangle.Contains
       );
       cell.on('pointerdown', (pointer, lx, ly, event) => {
         if (event && event.stopPropagation) event.stopPropagation();
-        this.selectFrame(slot);
+        if (this.arrangeMode) this.onArrangeFrameTap(slot);
+        else this.selectFrame(slot);
       });
       this.root.add(cell);
 
@@ -521,7 +591,7 @@ export class EditorScene extends Phaser.Scene {
       const num = this.makeText(x + cellW / 2, y + cellH - 2, `${slot}`, {
         fontStyle: 'bold',
         fontSize: '9px',
-        color: selected ? '#fde68a' : ATTACK_BY_SLOT[slot] ? '#fca5a5' : '#94a3b8'
+        color: swapPick ? '#bae6fd' : selected ? '#fde68a' : ATTACK_BY_SLOT[slot] ? '#fca5a5' : '#94a3b8'
       }).setOrigin(0.5, 1);
       this.root.add(num);
     }
@@ -546,8 +616,9 @@ export class EditorScene extends Phaser.Scene {
 
   buildTools() {
     const region = this.regions.tools;
-    const h = 32;
-    const y = region.y + Math.floor((region.h - h) / 2);
+    const h = 30;
+    const y = region.y + 2;
+    const row2Y = region.y + 36;
 
     if (this.mode === 'shapes') {
       let x = region.x;
@@ -562,9 +633,10 @@ export class EditorScene extends Phaser.Scene {
     }
 
     const showBoxes = Boolean(ATTACK_BY_SLOT[this.selectedFrame]);
-    const brushW = 26;
-    const fixed = 9 + 8 + 6 + brushW * 3 + (showBoxes ? 8 + 66 : 0);
-    const toolW = Phaser.Math.Clamp(Math.floor((region.w - fixed) / 4), 28, 60);
+    const brushW = 24;
+    const boxesW = 58;
+    const fixed = 9 + 8 + 6 + brushW * 3 + (showBoxes ? 6 + boxesW : 0);
+    const toolW = Phaser.Math.Clamp(Math.floor((region.w - fixed) / 4), 26, 58);
     const toolFont = toolW < 36 ? 8 : 10;
     let x = region.x;
 
@@ -591,9 +663,32 @@ export class EditorScene extends Phaser.Scene {
     }
 
     if (showBoxes) {
-      x += 5;
-      const boxesBtn = this.addButton(x, y, 66, h, 'SHAPES', () => this.setMode('shapes'), 10);
+      x += 3;
+      const boxesBtn = this.addButton(x, y, boxesW, h, 'SHAPES', () => this.setMode('shapes'), 9);
       this.ui.boxesBtn = boxesBtn;
+    }
+
+    // Second row: roster actions, imports and frame arranging.
+    const gap = 4;
+    const bw = Math.floor((region.w - gap * 3) / 4);
+    const bFont = bw < 64 ? 8 : 9;
+    const actions = [
+      { label: '+ NEW ENEMY', fn: () => this.createNewEnemy() },
+      { label: 'IMPORT SPRITE', fn: () => this.openImportSpritePicker() },
+      { label: 'IMPORT SHEET', fn: () => this.openSheetImportPicker() },
+      { label: this.arrangeMode ? 'ARRANGE ON' : 'ARRANGE', fn: () => this.toggleArrangeMode() }
+    ];
+    let bx = region.x;
+    for (const a of actions) {
+      const btn = this.addButton(bx, row2Y, bw, h, a.label, a.fn, bFont);
+      if (a.label.startsWith('ARRANGE')) this.ui.arrangeBtn = btn;
+      bx += bw + gap;
+    }
+    if (this.ui.arrangeBtn) {
+      const on = this.arrangeMode;
+      this.ui.arrangeBtn.rect.setFillStyle(on ? 0x0c4a6e : COL.btn, 1);
+      this.ui.arrangeBtn.rect.setStrokeStyle(on ? 2 : 1, on ? COL.hurt : COL.border, 1);
+      this.ui.arrangeBtn.text.setColor(on ? '#bae6fd' : '#cbd5e1');
     }
 
     this.refreshToolStyles();
@@ -669,6 +764,10 @@ export class EditorScene extends Phaser.Scene {
   selectCharacter(id) {
     if (!characterStore.get(id) || id === this.selectedCharId) return;
     this.selectedCharId = id;
+    this.rosterOpen = false;
+    this.sheetPending = null;
+    this.arrangeMode = false;
+    this.swapSource = null;
     this.selectedFrame = 0;
     this.mode = 'pixels';
     this.tool = 'draw';
@@ -687,6 +786,592 @@ export class EditorScene extends Phaser.Scene {
     this.stopInteraction();
     haptic('tick');
     this.buildUI();
+  }
+
+  addModalButton(modal, x, y, w, h, label, onClick, fontSize = 11) {
+    const rect = this.add
+      .rectangle(x + w / 2, y + h / 2, w, h, COL.btn, 1)
+      .setStrokeStyle(1, COL.border, 1);
+    rect.setInteractive(
+      new Phaser.Geom.Rectangle(0, 0, w, h),
+      Phaser.Geom.Rectangle.Contains
+    );
+    rect.on('pointerdown', (pointer, lx, ly, event) => {
+      if (event && event.stopPropagation) event.stopPropagation();
+      playSfx('click');
+      onClick();
+    });
+    const text = this.makeText(x + w / 2, y + h / 2, label, {
+      fontStyle: 'bold',
+      fontSize: `${fontSize}px`,
+      color: '#cbd5e1'
+    }).setOrigin(0.5);
+    modal.add([rect, text]);
+    return { rect, text, x, y, w, h };
+  }
+
+  // ----------------------------------------------------- roster + creation
+
+  createNewEnemy() {
+    const char = characterStore.createEnemyFrom(this.selectedCharId);
+    this.rosterOpen = false;
+    this.selectedCharId = '';
+    this.selectCharacter(char.id);
+    playSfx('special');
+    haptic('impact');
+    this.showToast(`${char.name} CREATED`);
+  }
+
+  pickFromRoster(id) {
+    if (id === this.selectedCharId) {
+      this.closeRoster();
+      return;
+    }
+    this.rosterOpen = false;
+    this.selectCharacter(id);
+  }
+
+  roleTag(char) {
+    if (!characterStore.isBuiltin(char.id)) return 'CUSTOM';
+    if (char.role === 'player') return 'PLAYER';
+    if (char.role === 'boss') return 'BOSS';
+    return 'ENEMY';
+  }
+
+  buildRosterModal() {
+    const w = this.scale.width;
+    const h = this.scale.height;
+    const ids = characterStore.ids();
+    const perPage = 8;
+    const totalPages = Math.max(1, Math.ceil(ids.length / perPage));
+    this.rosterPage = Phaser.Math.Clamp(this.rosterPage, 0, totalPages - 1);
+    const panelW = Math.min(w - 12, 540);
+    const panelH = Math.min(h - 30, 430);
+    const px = Math.round((w - panelW) / 2);
+    const py = Math.round((h - panelH) / 2);
+
+    const modal = this.add.container(0, 0).setDepth(40);
+    this.modalRoot = modal;
+    const dim = this.add.rectangle(w / 2, h / 2, w, h, 0x050912, 0.82);
+    dim.setInteractive(
+      new Phaser.Geom.Rectangle(0, 0, w, h),
+      Phaser.Geom.Rectangle.Contains
+    );
+    dim.on('pointerdown', () => {});
+    modal.add(dim);
+    modal.add(
+      this.add
+        .rectangle(px + panelW / 2, py + panelH / 2, panelW, panelH, COL.panel, 1)
+        .setStrokeStyle(1, COL.borderLight, 1)
+    );
+
+    const title = this.makeText(px + 14, py + 22, `CHARACTERS  ${ids.length}`, {
+      fontStyle: 'bold',
+      fontSize: '13px',
+      color: '#fde68a'
+    }).setOrigin(0, 0.5);
+    modal.add(title);
+    this.addModalButton(modal, px + panelW - 10 - 64, py + 8, 64, 28, 'CLOSE', () => this.closeRoster(), 9);
+
+    const cols = 4;
+    const rows = 2;
+    const gap = 6;
+    const pageY = py + panelH - 40;
+    const gridX = px + 10;
+    const gridY = py + 42;
+    const gridW = panelW - 20;
+    const gridH = pageY - 8 - gridY;
+    const cellW = Math.floor((gridW - gap * (cols - 1)) / cols);
+    const cellH = Math.floor((gridH - gap * (rows - 1)) / rows);
+
+    for (let i = 0; i < perPage; i++) {
+      const idx = this.rosterPage * perPage + i;
+      if (idx >= ids.length) break;
+      const id = ids[idx];
+      const char = characterStore.get(id);
+      if (!char) continue;
+      const cx = gridX + (i % cols) * (cellW + gap);
+      const cy = gridY + Math.floor(i / cols) * (cellH + gap);
+      const active = id === this.selectedCharId;
+
+      const card = this.add
+        .rectangle(
+          cx + cellW / 2,
+          cy + cellH / 2,
+          cellW,
+          cellH,
+          active ? 0x263654 : 0x101827,
+          1
+        )
+        .setStrokeStyle(active ? 2 : 1, active ? COL.gold : COL.border, 1);
+      card.setInteractive(
+        new Phaser.Geom.Rectangle(0, 0, cellW, cellH),
+        Phaser.Geom.Rectangle.Contains
+      );
+      card.on('pointerdown', (pointer, lx, ly, event) => {
+        if (event && event.stopPropagation) event.stopPropagation();
+        playSfx('click');
+        this.pickFromRoster(id);
+      });
+      modal.add(card);
+
+      const key = `editor-roster-${i}`;
+      const cnv = document.createElement('canvas');
+      cnv.width = FRAME_W;
+      cnv.height = FRAME_H;
+      const cctx = cnv.getContext('2d');
+      cctx.imageSmoothingEnabled = false;
+      drawFrame(cctx, id, 0, 0, 0, FRAME_W, FRAME_H, 1);
+      this.extraTexture(key, cnv);
+
+      const availW = cellW - 8;
+      const availH = cellH - 28;
+      const s = Math.min(availW / FRAME_W, availH / FRAME_H);
+      const dispW = Math.max(8, Math.floor(FRAME_W * s));
+      const dispH = Math.max(16, Math.floor(FRAME_H * s));
+      const img = this.add
+        .image(cx + cellW / 2, cy + 4 + availH / 2, key)
+        .setDisplaySize(dispW, dispH);
+      modal.add(img);
+
+      const nameLabel = char.name.length > 10 ? char.name.slice(0, 10) : char.name;
+      const name = this.makeText(cx + cellW / 2, cy + cellH - 14, nameLabel, {
+        fontStyle: 'bold',
+        fontSize: '9px',
+        color: active ? '#fde68a' : '#e5e7eb'
+      }).setOrigin(0.5);
+      const tag = this.roleTag(char);
+      const tagColor = tag === 'BOSS' ? '#f2c14e' : tag === 'PLAYER' ? '#fca5a5' : tag === 'CUSTOM' ? '#99f6e4' : '#c4b5fd';
+      const role = this.makeText(cx + cellW / 2, cy + cellH - 4, tag, {
+        fontStyle: 'bold',
+        fontSize: '7px',
+        color: tagColor
+      }).setOrigin(0.5);
+      modal.add([name, role]);
+    }
+
+    this.addModalButton(modal, px + 14, pageY, 34, 28, '<', () => {
+      if (this.rosterPage <= 0) return;
+      this.rosterPage -= 1;
+      this.buildUI();
+    }, 13);
+    this.addModalButton(modal, px + panelW - 14 - 34, pageY, 34, 28, '>', () => {
+      if (this.rosterPage >= totalPages - 1) return;
+      this.rosterPage += 1;
+      this.buildUI();
+    }, 13);
+    const pageText = this.makeText(
+      px + panelW / 2,
+      pageY + 14,
+      `PAGE ${this.rosterPage + 1}/${totalPages}`,
+      { fontStyle: 'bold', fontSize: '10px', color: '#94a3b8' }
+    ).setOrigin(0.5);
+    modal.add(pageText);
+  }
+
+  // -------------------------------------------------------- arrange frames
+
+  toggleArrangeMode() {
+    this.arrangeMode = !this.arrangeMode;
+    this.swapSource = null;
+    this.stopInteraction();
+    haptic('tick');
+    this.buildUI();
+    if (this.arrangeMode) this.showToast('TAP TWO FRAMES TO SWAP THEM');
+  }
+
+  onArrangeFrameTap(slot) {
+    if (this.swapSource === null) {
+      this.swapSource = slot;
+      haptic('tick');
+      this.buildUI();
+      this.showToast(`PICK ANOTHER FRAME TO SWAP WITH F${slot}`);
+      return;
+    }
+    if (this.swapSource === slot) {
+      this.swapSource = null;
+      this.buildUI();
+      return;
+    }
+    const a = this.swapSource;
+    const b = slot;
+    const char = characterStore.get(this.selectedCharId);
+    if (char) swapCharacterFrames(char, a, b);
+    this.swapSource = null;
+    this.selectedFrame = b;
+    playSfx('click');
+    haptic('impact');
+    this.buildUI();
+    this.showToast(`SWAPPED F${a} & F${b}`);
+  }
+
+  // --------------------------------------------------------- sprite import
+
+  openImagePicker(onImage) {
+    if (this.importInput && this.importInput.parentNode) {
+      this.importInput.parentNode.removeChild(this.importInput);
+    }
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'image/png,image/*,.png';
+    input.style.position = 'fixed';
+    input.style.left = '-9999px';
+    input.style.top = '0';
+    document.body.appendChild(input);
+    this.importInput = input;
+    const cleanupInput = () => {
+      if (input.parentNode) input.parentNode.removeChild(input);
+      if (this.importInput === input) this.importInput = null;
+    };
+    input.addEventListener('change', () => {
+      const file = input.files && input.files[0];
+      cleanupInput();
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (!this.alive) return;
+        const img = new Image();
+        img.onload = () => {
+          if (!this.alive) return;
+          onImage(img);
+        };
+        img.onerror = () => {
+          if (this.alive) this.showToast('COULD NOT READ THAT IMAGE');
+        };
+        img.src = reader.result;
+      };
+      reader.onerror = () => {
+        if (this.alive) this.showToast('COULD NOT READ THAT FILE');
+      };
+      reader.readAsDataURL(file);
+    });
+    input.click();
+  }
+
+  openImportSpritePicker() {
+    this.openImagePicker((img) => this.importSpriteIntoFrame(img));
+  }
+
+  /// Map a quantised source image's palette onto the character's palette,
+  /// reusing matching or free slots and falling back to the nearest colour.
+  /// Returns an index-to-index table from source palette slots to character
+  /// palette slots.
+  sourceToCharPalette(char, srcPalette) {
+    const map = new Int16Array(PALETTE_SIZE);
+    const byHex = new Map();
+    const charRgb = new Array(PALETTE_SIZE).fill(null);
+    for (let i = 1; i < PALETTE_SIZE; i++) {
+      const hex = char.palette[i];
+      if (typeof hex === 'string' && hex) {
+        const low = hex.toLowerCase();
+        if (!byHex.has(low)) byHex.set(low, i);
+        charRgb[i] = hexToRgb(hex);
+      }
+    }
+    const nearest = (hex) => {
+      const rgb = hexToRgb(hex);
+      if (!rgb) return 1;
+      let best = 1;
+      let bestD = Infinity;
+      for (let i = 1; i < PALETTE_SIZE; i++) {
+        const c = charRgb[i];
+        if (!c) continue;
+        const d =
+          (c[0] - rgb[0]) * (c[0] - rgb[0]) +
+          (c[1] - rgb[1]) * (c[1] - rgb[1]) +
+          (c[2] - rgb[2]) * (c[2] - rgb[2]);
+        if (d < bestD) {
+          bestD = d;
+          best = i;
+        }
+      }
+      return best;
+    };
+    for (let i = 1; i < PALETTE_SIZE; i++) {
+      const hex = srcPalette[i];
+      if (typeof hex !== 'string' || !hex) continue;
+      const low = hex.toLowerCase();
+      let slot = byHex.get(low);
+      if (slot === undefined) {
+        slot = findFreePaletteSlot(char);
+        if (slot < 0) {
+          slot = nearest(low);
+        } else {
+          char.palette[slot] = low;
+          byHex.set(low, slot);
+          charRgb[slot] = hexToRgb(low);
+        }
+      }
+      map[i] = slot;
+    }
+    return map;
+  }
+
+  importSpriteIntoFrame(img) {
+    const iw = img.naturalWidth || img.width;
+    const ih = img.naturalHeight || img.height;
+    if (!iw || !ih) {
+      this.showToast('EMPTY IMAGE');
+      return;
+    }
+    const char = characterStore.get(this.selectedCharId);
+    if (!char) return;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = FRAME_W;
+    canvas.height = FRAME_H;
+    const ctx = canvas.getContext('2d');
+    const scale = Math.min(FRAME_W / iw, FRAME_H / ih);
+    const dw = Math.max(1, Math.min(FRAME_W, Math.round(iw * scale)));
+    const dh = Math.max(1, Math.min(FRAME_H, Math.round(ih * scale)));
+    const dx = Math.floor((FRAME_W - dw) / 2);
+    const dy = FRAME_H - dh;
+    ctx.imageSmoothingEnabled = scale < 1;
+    ctx.clearRect(0, 0, FRAME_W, FRAME_H);
+    ctx.drawImage(img, 0, 0, iw, ih, dx, dy, dw, dh);
+
+    const { pixels, palette } = canvasToIndexed(canvas);
+    const slotMap = this.sourceToCharPalette(char, palette);
+    const slot = this.selectedFrame;
+    for (let fy = 0; fy < FRAME_H; fy++) {
+      for (let fx = 0; fx < FRAME_W; fx++) {
+        const src = pixels[fy * FRAME_W + fx];
+        char.pixels[framePixelIndex(slot, fx, fy)] = src ? slotMap[src] || 0 : 0;
+      }
+    }
+    playSfx('impact');
+    haptic('impact');
+    this.buildUI();
+    const role = FRAME_ROLES[slot];
+    this.showToast(`SPRITE IMPORTED TO F${slot} ${role ? role.label : ''}`);
+  }
+
+  openSheetImportPicker() {
+    this.openImagePicker((img) => this.beginSheetImport(img));
+  }
+
+  beginSheetImport(img) {
+    const iw = img.naturalWidth || img.width;
+    const ih = img.naturalHeight || img.height;
+    if (!iw || !ih) {
+      this.showToast('EMPTY IMAGE');
+      return;
+    }
+    const maxSrc = 1024;
+    const scale = Math.min(1, maxSrc / Math.max(iw, ih));
+    const w = Math.max(1, Math.round(iw * scale));
+    const h = Math.max(1, Math.round(ih * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    ctx.imageSmoothingEnabled = scale < 1;
+    ctx.drawImage(img, 0, 0, w, h);
+    this.sheetPending = { canvas, width: w, height: h, cols: 4, rows: 4 };
+    this.rosterOpen = false;
+    this.stopInteraction();
+    haptic('tick');
+    this.buildUI();
+  }
+
+  cancelSheetImport() {
+    this.sheetPending = null;
+    this.stopInteraction();
+    this.buildUI();
+  }
+
+  changeSheetGrid(deltaCols, deltaRows) {
+    const st = this.sheetPending;
+    if (!st) return;
+    if (deltaCols) st.cols = Phaser.Math.Clamp(st.cols + deltaCols, 1, 16);
+    if (deltaRows) st.rows = Phaser.Math.Clamp(st.rows + deltaRows, 1, 16);
+    haptic('tick');
+    this.buildUI();
+  }
+
+  applySheetImport() {
+    const st = this.sheetPending;
+    if (!st) return;
+    const char = characterStore.get(this.selectedCharId);
+    if (!char) {
+      this.sheetPending = null;
+      this.buildUI();
+      return;
+    }
+    const total = st.cols * st.rows;
+    const count = Math.min(FRAME_COUNT, total);
+    const sheet = document.createElement('canvas');
+    sheet.width = SHEET_W;
+    sheet.height = SHEET_H;
+    const sctx = sheet.getContext('2d');
+    for (let i = 0; i < count; i++) {
+      const r = cellRect(i, st.cols, st.rows, st.width, st.height);
+      if (!r || r.w < 1 || r.h < 1) continue;
+      const col = i % GRID_COLS;
+      const row = Math.floor(i / GRID_COLS);
+      const scale = Math.min(FRAME_W / r.w, FRAME_H / r.h);
+      const dw = Math.max(1, Math.min(FRAME_W, Math.round(r.w * scale)));
+      const dh = Math.max(1, Math.min(FRAME_H, Math.round(r.h * scale)));
+      const dx = col * FRAME_W + Math.floor((FRAME_W - dw) / 2);
+      const dy = row * FRAME_H + (FRAME_H - dh);
+      sctx.imageSmoothingEnabled = scale < 1;
+      sctx.drawImage(st.canvas, r.x, r.y, r.w, r.h, dx, dy, dw, dh);
+    }
+    const { pixels, palette } = canvasToIndexed(sheet);
+    const slotMap = this.sourceToCharPalette(char, palette);
+    for (let i = 0; i < pixels.length; i++) {
+      const src = pixels[i];
+      char.pixels[i] = src ? slotMap[src] || 0 : 0;
+    }
+    this.sheetPending = null;
+    this.selectedFrame = 0;
+    this.previewOffset = 0;
+    this.previewStep = 0;
+    this.previewClock = 0;
+    this.lastPreviewStep = -1;
+    playSfx('special');
+    haptic('impact');
+    this.buildUI();
+    this.showToast(`IMPORTED ${count} FRAMES INTO ${char.name}`);
+  }
+
+  buildSheetImportModal() {
+    const st = this.sheetPending;
+    if (!st) return;
+    const w = this.scale.width;
+    const h = this.scale.height;
+    const panelW = Math.min(w - 12, 620);
+    const panelH = Math.min(h - 20, 560);
+    const px = Math.round((w - panelW) / 2);
+    const py = Math.round((h - panelH) / 2);
+
+    const modal = this.add.container(0, 0).setDepth(40);
+    this.modalRoot = modal;
+    const dim = this.add.rectangle(w / 2, h / 2, w, h, 0x050912, 0.84);
+    dim.setInteractive(
+      new Phaser.Geom.Rectangle(0, 0, w, h),
+      Phaser.Geom.Rectangle.Contains
+    );
+    dim.on('pointerdown', () => {});
+    modal.add(dim);
+    modal.add(
+      this.add
+        .rectangle(px + panelW / 2, py + panelH / 2, panelW, panelH, COL.panel, 1)
+        .setStrokeStyle(1, COL.borderLight, 1)
+    );
+
+    const title = this.makeText(px + 14, py + 22, 'IMPORT SPRITE SHEET', {
+      fontStyle: 'bold',
+      fontSize: '13px',
+      color: '#fde68a'
+    }).setOrigin(0, 0.5);
+    modal.add(title);
+    this.addModalButton(modal, px + panelW - 10 - 64, py + 8, 64, 28, 'CANCEL', () => this.cancelSheetImport(), 9);
+
+    const hint = this.makeText(
+      px + 14,
+      py + 48,
+      'Set the grid so it lines up with the sprites, then import the cells row by row into this character\'s 16 frames.',
+      { fontSize: '9px', color: '#94a3b8', wordWrap: { width: panelW - 28 }, lineSpacing: 2 }
+    ).setOrigin(0, 0.5);
+    modal.add(hint);
+
+    const applyY = py + panelH - 44;
+    const stepperY = applyY - 40;
+    const readoutY = stepperY - 16;
+    const previewBox = {
+      x: px + 12,
+      y: py + 66,
+      w: panelW - 24,
+      h: Math.max(60, readoutY - 12 - (py + 66))
+    };
+    const previewBg = this.add
+      .rectangle(
+        previewBox.x + previewBox.w / 2,
+        previewBox.y + previewBox.h / 2,
+        previewBox.w,
+        previewBox.h,
+        0x0c1320,
+        1
+      )
+      .setStrokeStyle(1, COL.border, 1);
+    modal.add(previewBg);
+
+    const fit = Math.min(previewBox.w / st.width, previewBox.h / st.height);
+    const dispW = Math.max(1, st.width * fit);
+    const dispH = Math.max(1, st.height * fit);
+    const imgX = previewBox.x + (previewBox.w - dispW) / 2;
+    const imgY = previewBox.y + (previewBox.h - dispH) / 2;
+    this.extraTexture('editor-sheet-src', st.canvas);
+    const srcImg = this.add
+      .image(imgX, imgY, 'editor-sheet-src')
+      .setOrigin(0, 0)
+      .setDisplaySize(dispW, dispH);
+    modal.add(srcImg);
+
+    const grid = this.add.graphics();
+    grid.lineStyle(1, 0xf2c14e, 0.85);
+    for (let c = 1; c < st.cols; c++) {
+      const gx = Math.round(imgX + (dispW * c) / st.cols) + 0.5;
+      grid.lineBetween(gx, imgY, gx, imgY + dispH);
+    }
+    for (let r = 1; r < st.rows; r++) {
+      const gy = Math.round(imgY + (dispH * r) / st.rows) + 0.5;
+      grid.lineBetween(imgX, gy, imgX + dispW, gy);
+    }
+    grid.lineStyle(2, COL.gold, 0.9);
+    grid.strokeRect(imgX, imgY, dispW, dispH);
+    modal.add(grid);
+
+    const count = Math.min(FRAME_COUNT, st.cols * st.rows);
+    const total = st.cols * st.rows;
+    const readout = this.makeText(
+      px + panelW / 2,
+      readoutY,
+      total > FRAME_COUNT
+        ? `FIRST ${count} OF ${total} CELLS -> FRAMES 0-${count - 1}`
+        : `${count} CELL${count === 1 ? '' : 'S'} -> FRAMES 0-${count - 1}`,
+      { fontStyle: 'bold', fontSize: '10px', color: '#e5e7eb' }
+    ).setOrigin(0.5);
+    modal.add(readout);
+
+    let sx = px + 14;
+    const buildStepper = (label, value, x, kind) => {
+      const lab = this.makeText(x, stepperY + 14, label, {
+        fontStyle: 'bold',
+        fontSize: '9px',
+        color: '#94a3b8'
+      }).setOrigin(0, 0.5);
+      modal.add(lab);
+      this.addModalButton(modal, x + 28, stepperY, 26, 28, '-', () =>
+        this.changeSheetGrid(kind === 'cols' ? -1 : 0, kind === 'rows' ? -1 : 0), 13);
+      const val = this.makeText(x + 68, stepperY + 14, String(value), {
+        fontStyle: 'bold',
+        fontSize: '11px',
+        color: '#fde68a'
+      }).setOrigin(0.5);
+      modal.add(val);
+      this.addModalButton(modal, x + 82, stepperY, 26, 28, '+', () =>
+        this.changeSheetGrid(kind === 'cols' ? 1 : 0, kind === 'rows' ? 1 : 0), 13);
+      return 110;
+    };
+    const w1 = buildStepper('COLS', st.cols, sx, 'cols');
+    sx += w1 + 8;
+    buildStepper('ROWS', st.rows, sx, 'rows');
+
+    const applyBtn = this.addModalButton(
+      modal,
+      px + panelW - 12 - 170,
+      applyY,
+      170,
+      32,
+      `IMPORT ${count} FRAME${count === 1 ? '' : 'S'}`,
+      () => this.applySheetImport(),
+      10
+    );
+    applyBtn.rect.setFillStyle(0x3b2f0b, 1);
+    applyBtn.rect.setStrokeStyle(2, COL.gold, 1);
+    applyBtn.text.setColor('#fde68a');
   }
 
   // -------------------------------------------------------------- main view
@@ -1615,8 +2300,10 @@ export class EditorScene extends Phaser.Scene {
 
   onScenePointerDown(pointer) {
     if (this.leaving) return;
+    if (this.rosterOpen || this.sheetPending) return;
 
     if (this.mode === 'pixels') {
+      if (this.arrangeMode) return;
       const c = this.canvasRect;
       if (!c || !this.ui.view) return;
       if (!this.pointInRect(pointer.x, pointer.y, c)) return;
@@ -1644,6 +2331,7 @@ export class EditorScene extends Phaser.Scene {
 
   onScenePointerMove(pointer) {
     if (this.leaving) return;
+    if (this.rosterOpen || this.sheetPending) return;
 
     if (
       this.activeSlider !== null &&

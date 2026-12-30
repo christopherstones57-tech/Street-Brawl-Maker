@@ -1,7 +1,9 @@
-// The built-in street punk. It follows the player across the street lane,
-// lines up in depth, telegraphs a wind-up, punches, and spaces itself out.
-// Repeated hits make it back away for a moment so it cannot be stun-locked,
-// and it also hops out of the way of nearby swings.
+// Street enemies and bosses. Every enemy follows the player across the street
+// lane, lines up in depth, telegraphs a wind-up, punches, and spaces itself
+// out. Repeated hits make it back away for a moment so it cannot be
+// stun-locked, and it also hops out of the way of nearby swings. The enemy's
+// character (punk, one of the fifteen variants, a boss or a character made in
+// the editor) supplies its look and combat profile.
 
 import {
   ATTACKS,
@@ -11,7 +13,8 @@ import {
   LANE_MAX_Y,
   attackBox
 } from '../combat.js';
-import { ENEMY_FRAMES } from '../art/characterArt.js';
+import { framesForCharacter } from '../characters/characterStore.js';
+import { enemyProfile } from '../characters/roster.js';
 import { playSfx } from '../audio/sfx.js';
 import { Fighter } from './Fighter.js';
 
@@ -23,18 +26,22 @@ const PLAYER_ATTACK_STATES = new Set([
 ]);
 
 export class Enemy extends Fighter {
-  constructor(scene, x, y) {
+  constructor(scene, x, y, charId = 'enemy') {
+    const profile = enemyProfile(charId);
     super(
       scene,
       x,
       y,
-      'enemy',
-      ENEMY_FRAMES,
+      charId,
+      framesForCharacter(charId),
       ENEMY.bodyWidth,
-      ENEMY.bodyHeight
+      ENEMY.bodyHeight,
+      { team: 'enemy', scaleMul: profile.scaleMul }
     );
 
-    this.maxHealth = ENEMY.maxHealth;
+    this.profile = profile;
+    this.isBoss = Boolean(profile.boss);
+    this.maxHealth = profile.maxHealth;
     this.health = this.maxHealth;
     this.hurtTime = 260;
     this.attackCooldownUntil = 0;
@@ -48,6 +55,18 @@ export class Enemy extends Fighter {
     this.avoidLaneDir = 0;
     this.avoidObstacle = null;
     this.entered = false;
+
+    const base = ATTACKS.enemyPunch;
+    const durMul = profile.attackDurationMul || 1;
+    this.attackDef = {
+      ...base,
+      damage: Math.max(1, Math.round(base.damage * profile.damageMul)),
+      knockback: base.knockback * profile.knockbackMul,
+      stun: Math.round(base.stun * (this.isBoss ? 1.15 : 1)),
+      duration: base.duration * durMul,
+      activeStart: base.activeStart * durMul,
+      activeEnd: base.activeEnd * durMul
+    };
   }
 
   recentlyHit(time) {
@@ -95,14 +114,14 @@ export class Enemy extends Fighter {
 
     const dy = this.retreatTargetY - this.groundY;
     if (Math.abs(dy) > 3) {
-      const step = Math.sign(dy) * Math.min(Math.abs(dy), ENEMY.retreatDepthSpeed * (delta / 1000));
+      const step = Math.sign(dy) * Math.min(Math.abs(dy), this.profile.retreatDepthSpeed * (delta / 1000));
       this.moveLane(step);
     }
 
-    const vx = this.retreatDirX * ENEMY.retreatSpeed;
+    const vx = this.retreatDirX * this.profile.retreatSpeed;
     this.setVelocityX(vx);
     this.setFacing(player.x >= this.x ? 1 : -1);
-    this.playLoop('run', this.stateTime, 8.5);
+    this.playLoop('run', this.stateTime, 9);
 
     if (this.stateTime >= this.retreatDuration || time >= this.retreatUntil) {
       this.state = 'chase';
@@ -122,7 +141,7 @@ export class Enemy extends Fighter {
     this.hitSet.clear();
     this.setVelocityX(0);
     if (player) this.setFacing(player.x >= this.x ? 1 : -1);
-    this.playFrame(ENEMY_FRAMES.windup[0]);
+    this.playFrame(this.animSet.windup[0]);
     playSfx('punch');
     if (this.scene.onEnemyWindup) this.scene.onEnemyWindup(this);
   }
@@ -143,7 +162,7 @@ export class Enemy extends Fighter {
     if (this.state === 'hurt') {
       const damp = Math.max(0, 1 - delta * 0.007);
       this.setVelocityX(this.body.velocity.x * damp);
-      this.playFrame(ENEMY_FRAMES.hurt[0]);
+      this.playFrame(this.animSet.hurt[0]);
       if (this.stateTime >= this.hurtTime) {
         this.setVelocityX(0);
         if (time < this.retreatUntil) {
@@ -165,16 +184,16 @@ export class Enemy extends Fighter {
     }
 
     if (this.state === 'attack') {
-      const def = ATTACKS.enemyPunch;
+      const def = this.attackDef;
       this.setVelocityX(0);
       this.playFrame(
-        this.stateTime < def.activeStart ? ENEMY_FRAMES.windup[0] : ENEMY_FRAMES.strike[0]
+        this.stateTime < def.activeStart ? this.animSet.windup[0] : this.animSet.strike[0]
       );
       if (this.stateTime >= def.duration) {
         this.state = 'chase';
         this.stateTime = 0;
         this.attackCooldownUntil =
-          time + Phaser.Math.Between(ENEMY.attackCooldownMin, ENEMY.attackCooldownMax);
+          time + Phaser.Math.Between(this.profile.attackCooldownMin, this.profile.attackCooldownMax);
       }
       this.updateShadow();
       return;
@@ -193,14 +212,15 @@ export class Enemy extends Fighter {
     const laneGap = Math.abs(dy);
     if (dist > 4) this.setFacing(dx >= 0 ? 1 : -1);
 
-    // A nearby swing makes the punk step back, especially if it was just hit.
+    // A nearby swing makes the enemy step back, especially if it was just hit.
     const playerAttacking = PLAYER_ATTACK_STATES.has(player.state);
     if (
       playerAttacking &&
       dist < 96 &&
       laneGap <= 28 &&
       time >= this.nextDodgeAt &&
-      (this.recentlyHit(time) || Math.random() < 0.35)
+      (this.recentlyHit(time) || Math.random() < 0.35) &&
+      !this.isBoss
     ) {
       this.nextDodgeAt = time + Phaser.Math.Between(900, 1600);
       this.beginRetreat(time, player, Phaser.Math.Between(320, 440));
@@ -208,15 +228,15 @@ export class Enemy extends Fighter {
       return;
     }
 
-    const inRangeX = dist <= ENEMY.attackRangeX;
-    const inRangeY = laneGap <= ENEMY.attackLaneRange;
+    const inRangeX = dist <= this.profile.attackRangeX;
+    const inRangeY = laneGap <= this.profile.attackLaneRange;
 
     if (!inRangeX || !inRangeY) {
       let vx = 0;
       if (dist > 46) {
-        vx = Math.sign(dx) * ENEMY.speed;
+        vx = Math.sign(dx) * this.profile.speed;
       } else if (dist < 34) {
-        vx = -Math.sign(dx) * ENEMY.speed * 0.6;
+        vx = -Math.sign(dx) * this.profile.speed * 0.6;
       }
 
       let movedY = false;
@@ -253,7 +273,7 @@ export class Enemy extends Fighter {
             : null;
           if (stillAhead) {
             movedY = this.moveLane(
-              this.avoidLaneDir * ENEMY.depthSpeed * 1.3 * (delta / 1000)
+              this.avoidLaneDir * this.profile.depthSpeed * 1.3 * (delta / 1000)
             );
             if (this.groundY <= LANE_MIN_Y + 2) this.avoidLaneDir = 1;
             else if (this.groundY >= LANE_MAX_Y - 2) this.avoidLaneDir = -1;
@@ -262,7 +282,7 @@ export class Enemy extends Fighter {
       }
       if (!this.avoidObstacle && laneGap > 4) {
         const stepY =
-          Math.sign(dy) * Math.min(laneGap, ENEMY.depthSpeed * (delta / 1000));
+          Math.sign(dy) * Math.min(laneGap, this.profile.depthSpeed * (delta / 1000));
         movedY = this.moveLane(stepY) || movedY;
       }
       this.setVelocityX(vx);
@@ -272,7 +292,7 @@ export class Enemy extends Fighter {
         this.stateTime = 0;
       }
       if (Math.abs(vx) > 1 || movedY || laneGap > 4) {
-        this.playLoop('run', this.stateTime, 6.5);
+        this.playLoop('run', this.stateTime, 8.5);
       } else {
         this.playLoop('idle', this.stateTime, 2.2);
       }
@@ -296,7 +316,7 @@ export class Enemy extends Fighter {
 
   currentAttackBox() {
     if (this.state !== 'attack') return null;
-    const def = ATTACKS.enemyPunch;
+    const def = this.attackDef;
     if (this.stateTime < def.activeStart || this.stateTime > def.activeEnd) return null;
     return { def, box: attackBox(this, 'punch'), hitSet: this.hitSet };
   }
@@ -315,7 +335,7 @@ export class Enemy extends Fighter {
     const dir = attacker.x <= this.x ? 1 : -1;
     if (this.body && this.body.enable) {
       this.body.allowGravity = false;
-      this.setVelocityX(dir * def.knockback);
+      this.setVelocityX(dir * def.knockback * (this.isBoss ? 0.72 : 1));
     }
 
     if (this.health <= 0) {
@@ -329,11 +349,11 @@ export class Enemy extends Fighter {
 
     this.state = 'hurt';
     this.stateTime = 0;
-    this.hurtTime = def.stun || 260;
-    this.playFrame(ENEMY_FRAMES.hurt[0]);
+    this.hurtTime = (def.stun || 260) * (this.isBoss ? 0.68 : 1);
+    this.playFrame(this.animSet.hurt[0]);
 
-    if (this.hitStreak >= 2) {
-      this.retreatDuration = Phaser.Math.Between(ENEMY.retreatMin, ENEMY.retreatMax);
+    if (!this.isBoss && this.hitStreak >= 2) {
+      this.retreatDuration = Phaser.Math.Between(this.profile.retreatMin, this.profile.retreatMax);
       this.retreatUntil = now + this.retreatDuration;
     }
     return { hit: true, ko: false };

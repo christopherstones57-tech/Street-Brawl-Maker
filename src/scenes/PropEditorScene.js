@@ -1,7 +1,7 @@
 // Prop editor. Edits the built-in and imported roadside props: a library of
 // indexed pixel-art props, a painting canvas with 256-slot palette controls,
 // and a PNG import dialog that crops or slices a picture into a new prop or a
-// new ten-frame character sheet stored with the project.
+// new character sheet stored with the project.
 
 import {
   characterStore,
@@ -12,7 +12,7 @@ import {
   hexToRgb,
   rgbToHex
 } from '../characters/characterStore.js';
-import { buildBuiltinCharacter } from '../art/characterArt.js';
+import { ensureCharacterStore } from '../art/characterArt.js';
 import { buildBuiltinProps } from '../art/propArt.js';
 import { saveProject } from '../project/projectStore.js';
 import { propStore } from '../props/propStore.js';
@@ -63,10 +63,7 @@ export class PropEditorScene extends Phaser.Scene {
   init() {
     if (!propStore.ready) propStore.init(buildBuiltinProps());
     if (!characterStore.ready) {
-      characterStore.init({
-        player: buildBuiltinCharacter('player'),
-        enemy: buildBuiltinCharacter('enemy')
-      });
+      ensureCharacterStore();
     }
     const ids = propStore.ids();
     if (this.selectedPropId === undefined || !propStore.get(this.selectedPropId)) {
@@ -1425,7 +1422,7 @@ export class PropEditorScene extends Phaser.Scene {
 
     const hintText = st.mode === 'single'
       ? 'Drag the crop frame to move it; drag the yellow corner to resize. Make Prop uses the crop; Make Character uses it as frame 0.'
-      : 'Tap a cell to pick the frame for a new prop. Make Character turns the first 10 cells into a new 256x512 sheet.';
+      : 'Tap a cell to pick the frame for a new prop. Make Character turns the first 16 cells into a new 256x512 sheet.';
     const hint = this.makeText(panelX + 14, panelY + 86, hintText, {
       fontSize: '9px',
       color: '#94a3b8',

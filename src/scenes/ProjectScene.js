@@ -250,7 +250,7 @@ export class ProjectScene extends Phaser.Scene {
     const sfxLabel = `SFX ${Math.round(getSfxVolume() * 100)}%`;
     const charsLine = `Characters  ${summary.characters}${
       summary.customCharacters > 0
-        ? `  (${summary.customCharacters} imported)`
+        ? `  (${summary.customCharacters} custom)`
         : ''
     }`;
     const propsLine = `Props  ${summary.props}${

@@ -1,5 +1,5 @@
 // Helpers for turning an imported picture or sprite sheet into project data:
-// crop/slice regions, fit them into props (up to 128x128) or the ten 64x128
+// crop/slice regions, fit them into props (up to 128x128) or the sixteen 64x128
 // frames of a new character sheet, and quantise the result.
 
 import {
@@ -50,7 +50,7 @@ export function buildPropData(sourceCanvas, region) {
 }
 
 /// Build a full 256x512 indexed character sheet (and its palette) from up to
-/// ten regions. Each region is scaled to fit a 64x128 cell and bottom-aligned
+/// sixteen regions. Each region is scaled to fit a 64x128 cell and bottom-aligned
 /// so an imported figure stands on the same feet line as the built-in art.
 export function buildCharacterData(sourceCanvas, regions) {
   const sheet = document.createElement('canvas');

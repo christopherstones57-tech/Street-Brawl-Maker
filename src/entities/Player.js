@@ -10,7 +10,7 @@ import {
   LANE_MAX_Y,
   attackBox
 } from '../combat.js';
-import { PLAYER_FRAMES } from '../art/characterArt.js';
+import { framesForCharacter } from '../characters/characterStore.js';
 import { playSfx } from '../audio/sfx.js';
 import { haptic } from '../haptics.js';
 import { Fighter } from './Fighter.js';
@@ -22,9 +22,10 @@ export class Player extends Fighter {
       x,
       y,
       'player',
-      PLAYER_FRAMES,
+      framesForCharacter('player'),
       PLAYER.bodyWidth,
-      PLAYER.bodyHeight
+      PLAYER.bodyHeight,
+      { team: 'player' }
     );
 
     this.maxHealth = PLAYER.maxHealth;
@@ -59,7 +60,7 @@ export class Player extends Fighter {
     this.animTime = 0;
     this.hitSet.clear();
     this.setFacing(1);
-    this.playFrame(PLAYER_FRAMES.idle[0]);
+    this.playFrame(this.animSet.idle[0]);
     this.syncDepth();
     this.shadow.setVisible(true).setAlpha(0.34);
     this.updateShadow();
@@ -107,7 +108,7 @@ export class Player extends Fighter {
 
     if (this.state === 'dead') {
       this.setVelocityX(this.body.velocity.x * Math.max(0, 1 - delta * 0.004));
-      this.playFrame(PLAYER_FRAMES.ko[0]);
+      this.playFrame(this.animSet.ko[0]);
       this.updateShadow();
       return;
     }
@@ -115,7 +116,7 @@ export class Player extends Fighter {
     if (this.state === 'hurt') {
       const damp = Math.max(0, 1 - delta * 0.007);
       this.setVelocityX(this.body.velocity.x * damp);
-      this.playFrame(PLAYER_FRAMES.hurt[0]);
+      this.playFrame(this.animSet.hurt[0]);
       if (this.stateTime >= this.hurtTime) {
         this.state = 'idle';
         this.stateTime = 0;
@@ -176,7 +177,7 @@ export class Player extends Fighter {
     if (!this.grounded) {
       const targetVx = axis * PHYSICS.playerSpeed * 0.85;
       this.setVelocityX(Phaser.Math.Linear(this.body.velocity.x, targetVx, 0.08));
-      this.playFrame(PLAYER_FRAMES.jump[0]);
+      this.playFrame(this.animSet.jump[0]);
       this.updateShadow();
       return;
     }
@@ -199,7 +200,7 @@ export class Player extends Fighter {
         this.state = 'run';
         this.stateTime = 0;
       }
-      this.playLoop('run', this.stateTime, 7);
+      this.playLoop('run', this.stateTime, 9);
     } else {
       if (this.state !== 'idle') {
         this.state = 'idle';
@@ -216,7 +217,7 @@ export class Player extends Fighter {
     this.setAirborne();
     this.setVelocityX(axis * PHYSICS.playerSpeed * 0.85);
     this.setVelocityY(PHYSICS.jumpVelocity);
-    this.playFrame(PLAYER_FRAMES.jump[0]);
+    this.playFrame(this.animSet.jump[0]);
     playSfx('jump');
     haptic('tick');
   }
@@ -227,7 +228,7 @@ export class Player extends Fighter {
     this.stateTime = 0;
     this.hitSet.clear();
     this.setVelocityX(this.facing * def.lunge * 3);
-    this.playFrame(PLAYER_FRAMES[def.anim][0]);
+    this.playFrame(this.animSet[def.anim][0]);
     playSfx(kind);
   }
 
@@ -239,11 +240,11 @@ export class Player extends Fighter {
       this.setVelocityX(0);
     }
 
-    if (this.state === 'special') {
-      this.playFrame(PLAYER_FRAMES.special[0]);
-    } else {
-      const frames = PLAYER_FRAMES[def.anim];
-      this.playFrame(frames[0]);
+    const frames = this.animSet[def.anim];
+    if (frames && frames.length > 0) {
+      // Wind-up frame, then the strike frame once the attack window opens.
+      const idx = this.stateTime < def.activeStart ? 0 : Math.min(frames.length - 1, 1);
+      this.playFrame(frames[idx]);
     }
 
     if (this.stateTime >= def.duration) {
@@ -261,7 +262,7 @@ export class Player extends Fighter {
     if (this.grounded) this.setAirborne();
     this.setVelocityX(this.facing * PHYSICS.flySpeed);
     this.setVelocityY(PHYSICS.flyJump);
-    this.playFrame(PLAYER_FRAMES.flyingKick[0]);
+    this.playFrame(this.animSet.flyingKick[0]);
     playSfx('flyingKick');
     haptic('tick');
   }
@@ -274,7 +275,7 @@ export class Player extends Fighter {
     this.hitSet.clear();
     this.setVelocityX(0);
     this.invulnUntil = this.scene.time.now + def.duration + 250;
-    this.playFrame(PLAYER_FRAMES.special[0]);
+    this.playFrame(this.animSet.special[0]);
     playSfx('special');
     haptic('charge');
     if (this.scene.onPlayerSpecial) this.scene.onPlayerSpecial(this);
@@ -323,7 +324,7 @@ export class Player extends Fighter {
     this.setVelocityX(dir * knockback);
     this.setFacing(sourceX >= this.x ? 1 : -1);
     this.flash(0xffffff, 80);
-    this.playFrame(PLAYER_FRAMES[this.state === 'dead' ? 'ko' : 'hurt'][0]);
+    this.playFrame(this.animSet[this.state === 'dead' ? 'ko' : 'hurt'][0]);
     return true;
   }
 }

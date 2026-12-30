@@ -1,7 +1,8 @@
 // Character data shared by the editor and the brawl. Every character is a
-// 256x512 indexed sheet: a 4x4 grid of 64x128 cells, with the first ten cells
-// holding the character's ten animation frames. Each character owns a 256-slot
-// palette (slot 0 is transparent) and editable attack hit/hurt boxes.
+// 256x512 indexed sheet: a 4x4 grid of 64x128 cells, with all sixteen cells
+// holding the character's sixteen animation frames. Each character owns a
+// 256-slot palette (slot 0 is transparent), editable attack hit/hurt boxes
+// and a role (player, enemy or boss).
 
 export const SHEET_W = 256;
 export const SHEET_H = 512;
@@ -9,25 +10,56 @@ export const FRAME_W = 64;
 export const FRAME_H = 128;
 export const GRID_COLS = 4;
 export const GRID_ROWS = 4;
-export const FRAME_COUNT = 10;
+export const FRAME_COUNT = 16;
 export const PALETTE_SIZE = 256;
+export const LEGACY_FRAME_COUNT = 10;
 
 export const FRAME_ROLES = [
   { slot: 0, key: 'idleA', label: 'IDLE A' },
-  { slot: 1, key: 'stepA', label: 'STEP A' },
-  { slot: 2, key: 'stepB', label: 'STEP B' },
-  { slot: 3, key: 'jump', label: 'JUMP' },
-  { slot: 4, key: 'punch', label: 'PUNCH', attack: 'punch' },
-  { slot: 5, key: 'kick', label: 'KICK', attack: 'kick' },
-  { slot: 6, key: 'flyingKick', label: 'FLY KICK', attack: 'flyingKick' },
-  { slot: 7, key: 'special', label: 'SPECIAL', attack: 'special' },
-  { slot: 8, key: 'hurt', label: 'HURT' },
-  { slot: 9, key: 'idleB', label: 'IDLE B' }
+  { slot: 1, key: 'idleB', label: 'IDLE B' },
+  { slot: 2, key: 'walkA', label: 'WALK A' },
+  { slot: 3, key: 'walkB', label: 'WALK B' },
+  { slot: 4, key: 'walkC', label: 'WALK C' },
+  { slot: 5, key: 'walkD', label: 'WALK D' },
+  { slot: 6, key: 'jump', label: 'JUMP' },
+  { slot: 7, key: 'punchA', label: 'PUNCH A', attack: 'punch' },
+  { slot: 8, key: 'punchB', label: 'PUNCH B', attack: 'punch' },
+  { slot: 9, key: 'kickA', label: 'KICK A', attack: 'kick' },
+  { slot: 10, key: 'kickB', label: 'KICK B', attack: 'kick' },
+  { slot: 11, key: 'flyA', label: 'FLY A', attack: 'flyingKick' },
+  { slot: 12, key: 'flyB', label: 'FLY B', attack: 'flyingKick' },
+  { slot: 13, key: 'specialA', label: 'SPECIAL A', attack: 'special' },
+  { slot: 14, key: 'specialB', label: 'SPECIAL B', attack: 'special' },
+  { slot: 15, key: 'hurt', label: 'HURT' }
 ];
 
 export const ATTACK_KEYS = ['punch', 'kick', 'flyingKick', 'special'];
-export const ATTACK_BY_SLOT = { 4: 'punch', 5: 'kick', 6: 'flyingKick', 7: 'special' };
-export const SLOT_BY_ATTACK = { punch: 4, kick: 5, flyingKick: 6, special: 7 };
+export const ATTACK_BY_SLOT = {
+  7: 'punch',
+  8: 'punch',
+  9: 'kick',
+  10: 'kick',
+  11: 'flyingKick',
+  12: 'flyingKick',
+  13: 'special',
+  14: 'special'
+};
+export const SLOT_BY_ATTACK = { punch: 7, kick: 9, flyingKick: 11, special: 13 };
+
+// How the ten frames of the old sheet (before the 16-frame update) map onto
+// the new sixteen-frame layout, for upgrading saves and custom characters.
+const LEGACY_SLOT_MAP = {
+  0: 0, // idle A
+  9: 1, // idle B
+  1: 2, // step A -> walk A
+  2: 3, // step B -> walk B
+  3: 6, // jump
+  4: 7, // punch -> punch A
+  5: 9, // kick -> kick A
+  6: 11, // flying kick -> fly A
+  7: 13, // special -> special A
+  8: 15 // hurt
+};
 
 // Local coordinate window used by the shape editor, measured from the feet
 // origin (0, 0) at the bottom-centre of the 64x128 frame, facing right.
@@ -51,10 +83,64 @@ export function frameTextureKey(charId, slot) {
   return `${charId}-frame-${slot}`;
 }
 
+/// Runtime animation frames for any character, as texture keys per action.
+export function framesForCharacter(charId) {
+  const f = (slot) => frameTextureKey(charId, slot);
+  return {
+    idle: [f(0), f(1)],
+    run: [f(2), f(3), f(4), f(5)],
+    jump: [f(6)],
+    punch: [f(7), f(8)],
+    kick: [f(9), f(10)],
+    flyingKick: [f(11), f(12)],
+    special: [f(13), f(14)],
+    hurt: [f(15)],
+    ko: [f(15)],
+    windup: [f(7)],
+    strike: [f(8)]
+  };
+}
+
 export function framePixelIndex(slot, fx, fy) {
   const col = slot % GRID_COLS;
   const row = Math.floor(slot / GRID_COLS);
   return (row * FRAME_H + fy) * SHEET_W + col * FRAME_W + fx;
+}
+
+/// Swap the pixels of two frames on one character sheet (used by the
+/// editor's arrange mode to reorder imported sprites).
+export function swapCharacterFrames(char, slotA, slotB) {
+  if (slotA === slotB) return;
+  if (slotA < 0 || slotA >= FRAME_COUNT || slotB < 0 || slotB >= FRAME_COUNT) return;
+  const pixels = char.pixels;
+  for (let fy = 0; fy < FRAME_H; fy++) {
+    for (let fx = 0; fx < FRAME_W; fx++) {
+      const a = framePixelIndex(slotA, fx, fy);
+      const b = framePixelIndex(slotB, fx, fy);
+      const tmp = pixels[a];
+      pixels[a] = pixels[b];
+      pixels[b] = tmp;
+    }
+  }
+}
+
+/// Re-pack a ten-frame sheet saved by an older version into the sixteen-frame
+/// layout, copying each old role to its new slot and leaving the extra frames
+/// empty. The sheet dimensions did not change, only the slot meaning.
+export function migrateLegacySheet(pixels) {
+  const out = new Uint8Array(SHEET_W * SHEET_H);
+  if (!pixels || typeof pixels.length !== 'number') return out;
+  for (const oldSlotKey of Object.keys(LEGACY_SLOT_MAP)) {
+    const oldSlot = Number(oldSlotKey);
+    const newSlot = LEGACY_SLOT_MAP[oldSlot];
+    for (let fy = 0; fy < FRAME_H; fy++) {
+      for (let fx = 0; fx < FRAME_W; fx++) {
+        out[framePixelIndex(newSlot, fx, fy)] =
+          pixels[framePixelIndex(oldSlot, fx, fy)] || 0;
+      }
+    }
+  }
+  return out;
 }
 
 export function normalizeHex(hex) {
@@ -85,7 +171,7 @@ export function rgbToHex(r, g, b) {
 
 export function countPaletteColors(char) {
   // All 256 indexed slots count: slot 0 is the transparent entry, 1..255 are
-  // opaque colours. A fresh built-in starts in the low twenties.
+  // opaque colours.
   let n = 1;
   for (let i = 1; i < PALETTE_SIZE; i++) {
     if (char.palette[i] !== null) n++;
@@ -122,7 +208,14 @@ function sanitizePalette(src) {
   return palette;
 }
 
-function makeCharacter(id, name, builtin) {
+function normalizeRole(id, role) {
+  if (role === 'player' || role === 'enemy' || role === 'boss') return role;
+  if (id === 'player') return 'player';
+  if (id.startsWith('boss')) return 'boss';
+  return 'enemy';
+}
+
+function makeCharacter(id, name, builtin, role) {
   const pixels = new Uint8Array(SHEET_W * SHEET_H);
   if (builtin && builtin.pixels) {
     pixels.set(builtin.pixels.subarray(0, pixels.length));
@@ -147,6 +240,7 @@ function makeCharacter(id, name, builtin) {
   return {
     id,
     name,
+    role: normalizeRole(id, role),
     pixels,
     palette,
     shapes: {
@@ -157,19 +251,75 @@ function makeCharacter(id, name, builtin) {
 }
 
 const characters = new Map();
+let builtinTemplates = new Map();
 let ready = false;
 let customCounter = 0;
+let enemyCounter = 0;
+
+function hashString(str) {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+/// Fingerprint of a character's editable state (pixels, palette and shapes),
+/// used to tell whether a built-in still matches the sheet it ships with.
+export function characterFingerprint(char) {
+  let h = 2166136261;
+  const px = char.pixels;
+  for (let i = 0; i < px.length; i++) {
+    h ^= px[i];
+    h = Math.imul(h, 16777619);
+  }
+  let pal = '';
+  for (let i = 1; i < PALETTE_SIZE; i++) {
+    pal += (char.palette[i] || '') + ',';
+  }
+  h ^= hashString(pal);
+  h = Math.imul(h, 16777619);
+  h ^= hashString(JSON.stringify(char.shapes));
+  h = Math.imul(h, 16777619);
+  return h >>> 0;
+}
 
 export const characterStore = {
   get ready() {
     return ready;
   },
 
-  init(builtins) {
+  /// Seed the store with the built-in cast, in roster order: the player
+  /// first, then every enemy from the first punk to the rival, then the
+  /// bosses. Each entry carries id, name, role, pixels and palette.
+  init(list) {
     characters.clear();
+    builtinTemplates = new Map();
     customCounter = 0;
-    characters.set('player', makeCharacter('player', 'REX', builtins.player));
-    characters.set('enemy', makeCharacter('enemy', 'PUNK', builtins.enemy));
+    enemyCounter = 0;
+    const items = Array.isArray(list)
+      ? list
+      : Object.keys(list || {}).map((id) => ({
+          id,
+          name: id === 'player' ? 'REX' : 'PUNK',
+          role: id === 'player' ? 'player' : 'enemy',
+          ...list[id]
+        }));
+    for (const def of items) {
+      if (!def || typeof def.id !== 'string' || !def.id) continue;
+      const role = normalizeRole(def.id, def.role);
+      const name = def.name || def.id.toUpperCase();
+      const char = makeCharacter(def.id, name, def, role);
+      builtinTemplates.set(def.id, {
+        name,
+        role,
+        pixels: def.pixels,
+        palette: def.palette,
+        hash: characterFingerprint(char)
+      });
+      characters.set(def.id, char);
+    }
     ready = true;
   },
 
@@ -181,10 +331,33 @@ export const characterStore = {
     return [...characters.keys()];
   },
 
+  /// Every character that can be fought, built-in enemies and bosses first
+  /// and any enemies made in the editor or imported after them.
+  enemyIds() {
+    const out = [];
+    for (const [id, char] of characters) {
+      if (char.role === 'enemy' || char.role === 'boss') out.push(id);
+    }
+    return out;
+  },
+
+  isBuiltin(id) {
+    return builtinTemplates.has(id);
+  },
+
+  /// True when a built-in character is still exactly as shipped (untouched
+  /// pixels, palette, shapes and name), so a save can leave it out.
+  isDefaultBuiltin(id, char) {
+    const template = builtinTemplates.get(id);
+    if (!template || !char) return false;
+    if (char.name !== template.name) return false;
+    return template.hash === characterFingerprint(char);
+  },
+
   /// Replace the stored characters with saved entries (pixels and palette
-  /// already decoded). Built-in characters missing from the list are kept so
-  /// the brawl always has a player and an enemy. Returns false when nothing
-  /// usable was supplied, leaving the store untouched.
+  /// already decoded). Built-in characters missing from the list are rebuilt
+  /// from the current templates so the cast is always complete and in roster
+  /// order. Returns false when nothing usable was supplied.
   restore(list) {
     if (!Array.isArray(list)) return false;
     const next = new Map();
@@ -194,46 +367,56 @@ export const characterStore = {
       if (!id || id.length > 60 || next.has(id)) continue;
       const pixels = entry.pixels;
       if (!pixels || typeof pixels.length !== 'number') continue;
+      const template = builtinTemplates.get(id);
       const name =
         typeof entry.name === 'string' && entry.name.trim()
           ? entry.name.trim().slice(0, 40)
-          : id === 'player'
-            ? 'REX'
-            : id === 'enemy'
-              ? 'PUNK'
-              : id.toUpperCase();
+          : template
+            ? template.name
+            : id === 'player'
+              ? 'REX'
+              : id === 'enemy'
+                ? 'PUNK'
+                : id.toUpperCase();
       next.set(
         id,
         makeCharacter(id, name, {
           pixels: pixels.length >= SHEET_W * SHEET_H ? pixels : null,
           palette: entry.palette,
           shapes: entry.shapes
-        })
+        }, entry.role !== undefined ? entry.role : template && template.role)
       );
     }
-    if (next.size === 0) return false;
-    for (const fallbackId of ['player', 'enemy']) {
-      if (!next.has(fallbackId) && characters.has(fallbackId)) {
-        next.set(fallbackId, characters.get(fallbackId));
-      }
+    if (next.size === 0 && builtinTemplates.size === 0) return false;
+
+    const ordered = new Map();
+    for (const [id, template] of builtinTemplates) {
+      if (next.has(id)) ordered.set(id, next.get(id));
+      else ordered.set(id, makeCharacter(id, template.name, template, template.role));
     }
-    if (!next.has('player') || !next.has('enemy')) return false;
+    for (const [id, char] of next) {
+      if (!ordered.has(id)) ordered.set(id, char);
+    }
 
     let maxCustom = 0;
-    for (const id of next.keys()) {
-      const m = /^char-custom-(\d+)$/.exec(id);
-      if (m) maxCustom = Math.max(maxCustom, Number(m[1]));
+    let maxEnemy = 0;
+    for (const id of ordered.keys()) {
+      const mc = /^char-custom-(\d+)$/.exec(id);
+      if (mc) maxCustom = Math.max(maxCustom, Number(mc[1]));
+      const me = /^char-enemy-(\d+)$/.exec(id);
+      if (me) maxEnemy = Math.max(maxEnemy, Number(me[1]));
     }
     characters.clear();
-    for (const [id, char] of next) characters.set(id, char);
+    for (const [id, char] of ordered) characters.set(id, char);
     customCounter = maxCustom;
+    enemyCounter = maxEnemy;
     ready = true;
     return true;
   },
 
   /// Add an imported character sheet to the project. It gets the same 256x512
   /// sheet, 256-slot palette and editable shapes as the built-in fighters, and
-  /// appears in the character editor alongside them.
+  /// joins the enemy roster in the brawl.
   addCustom(data) {
     let id;
     let n;
@@ -245,7 +428,55 @@ export const characterStore = {
     const char = makeCharacter(id, data.name || `CUSTOM ${n}`, {
       pixels: data.pixels,
       palette: data.palette
-    });
+    }, 'enemy');
+    characters.set(id, char);
+    return char;
+  },
+
+  /// Create a new enemy in the character editor by copying another character
+  /// sheet (the one being edited), so it starts fully animated and can be
+  /// recoloured, repainted or imported over. Joins the brawl's enemy roster.
+  createEnemyFrom(sourceId) {
+    const source = characters.get(sourceId) || characters.get('enemy') || null;
+    let id;
+    let n;
+    do {
+      enemyCounter += 1;
+      n = enemyCounter;
+      id = `char-enemy-${n}`;
+    } while (characters.has(id));
+
+    const pixels = new Uint8Array(SHEET_W * SHEET_H);
+    const palette = new Array(PALETTE_SIZE).fill(null);
+    const shapes = {
+      baseHurtbox: cloneRect(DEFAULT_HURTBOX),
+      attacks: {}
+    };
+    for (const key of ATTACK_KEYS) {
+      shapes.attacks[key] = {
+        hitbox: cloneRect(DEFAULT_HITBOXES[key]),
+        hurtbox: cloneRect(DEFAULT_HURTBOX)
+      };
+    }
+    if (source) {
+      pixels.set(source.pixels);
+      for (let i = 1; i < PALETTE_SIZE; i++) palette[i] = source.palette[i];
+      shapes.baseHurtbox = cloneRect(source.shapes.baseHurtbox);
+      for (const key of ATTACK_KEYS) {
+        shapes.attacks[key] = {
+          hitbox: cloneRect(source.shapes.attacks[key].hitbox),
+          hurtbox: cloneRect(source.shapes.attacks[key].hurtbox)
+        };
+      }
+    }
+    const char = {
+      id,
+      name: `NEW ENEMY ${n}`,
+      role: 'enemy',
+      pixels,
+      palette,
+      shapes
+    };
     characters.set(id, char);
     return char;
   }

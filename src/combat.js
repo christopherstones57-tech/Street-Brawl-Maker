@@ -116,7 +116,7 @@ function placeBox(fighter, rect) {
 }
 
 function attackKeyForFighter(fighter) {
-  if (fighter.kind === 'enemy') {
+  if (fighter.team === 'enemy' || fighter.kind === 'enemy') {
     return fighter.state === 'attack' ? 'punch' : null;
   }
   if (

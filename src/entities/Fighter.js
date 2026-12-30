@@ -1,7 +1,6 @@
 // Shared pixel character body: Arcade collision shape, shadow, facing,
-// depth scaling and frame-swapping helpers. Both the player and the enemy use
-// the same 64x128 frame layout so their bodies and hurtboxes line up with the
-// art.
+// depth scaling and frame-swapping helpers. Every character uses the same
+// 64x128 frame layout so their bodies and hurtboxes line up with the art.
 
 import {
   PHYSICS,
@@ -12,11 +11,13 @@ import {
 } from '../combat.js';
 
 export class Fighter extends Phaser.Physics.Arcade.Sprite {
-  constructor(scene, x, y, kind, animSet, bodyWidth, bodyHeight) {
+  constructor(scene, x, y, kind, animSet, bodyWidth, bodyHeight, options = {}) {
     super(scene, x, y, animSet.idle[0]);
 
     this.kind = kind;
     this.animSet = animSet;
+    this.team = options.team || 'player';
+    this.scaleMul = options.scaleMul || 1;
 
     scene.add.existing(this);
     scene.physics.add.existing(this);
@@ -57,10 +58,12 @@ export class Fighter extends Phaser.Physics.Arcade.Sprite {
     );
   }
 
-  /// Apply the depth-based scale and draw order to the sprite.
+  /// Apply the depth-based scale (times the character's own size, so bosses
+  /// stand taller than street punks) and draw order to the sprite.
   syncDepth() {
     const norm = this.depthNorm();
-    this.depthScale = DEPTH_SCALE_MIN + norm * (DEPTH_SCALE_MAX - DEPTH_SCALE_MIN);
+    this.depthScale =
+      (DEPTH_SCALE_MIN + norm * (DEPTH_SCALE_MAX - DEPTH_SCALE_MIN)) * this.scaleMul;
     this.setScale(this.depthScale);
     this.setDepth(20 + norm * 0.9);
   }

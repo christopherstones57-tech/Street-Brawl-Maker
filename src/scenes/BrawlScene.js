@@ -17,9 +17,10 @@ import {
   hurtBox
 } from '../combat.js';
 import { buildBuiltinProps } from '../art/propArt.js';
-import { buildBuiltinCharacter } from '../art/characterArt.js';
+import { ensureCharacterStore } from '../art/characterArt.js';
 import { refreshCharacterTextures } from '../characters/characterRenderer.js';
 import { characterStore } from '../characters/characterStore.js';
+import { enemyProfile } from '../characters/roster.js';
 import { propStore } from '../props/propStore.js';
 import { propTextureKey, refreshPropTextures } from '../props/propRenderer.js';
 import { stageStore, obstacleFootprint } from '../stage/stageStore.js';
@@ -41,12 +42,7 @@ export class BrawlScene extends Phaser.Scene {
   }
 
   create() {
-    if (!characterStore.ready) {
-      characterStore.init({
-        player: buildBuiltinCharacter('player'),
-        enemy: buildBuiltinCharacter('enemy')
-      });
-    }
+    ensureCharacterStore();
     if (!propStore.ready) {
       propStore.init(buildBuiltinProps());
     }
@@ -463,7 +459,7 @@ export class BrawlScene extends Phaser.Scene {
     while (this.waveIndex < this.waves.length) {
       const wave = this.waves[this.waveIndex];
       if (this.player.x >= wave.x - WAVE_TRIGGER_AHEAD) {
-        this.enqueueWave(wave);
+        this.enqueueWave(wave, this.waveIndex);
         this.waveIndex += 1;
         activated = true;
       } else {
@@ -478,7 +474,30 @@ export class BrawlScene extends Phaser.Scene {
     }
   }
 
-  enqueueWave(wave) {
+  /// Choose which character in the enemy roster spawns for one slot of a
+  /// wave: regular enemies unlock as the stage goes on, and the last spawn
+  /// of the final wave is one of the bosses.
+  pickEnemyType(waveNumber, spawnIndex, count) {
+    const regular = [];
+    const bosses = [];
+    for (const id of characterStore.enemyIds()) {
+      if (enemyProfile(id).boss) bosses.push(id);
+      else regular.push(id);
+    }
+    const totalWaves = Math.max(1, this.waves.length);
+    const isLastWave = waveNumber >= totalWaves - 1;
+    if (isLastWave && spawnIndex === count - 1 && bosses.length > 0) {
+      return bosses[Math.floor(Math.random() * bosses.length)];
+    }
+    if (regular.length === 0) return 'enemy';
+    const progress = totalWaves > 1 ? waveNumber / (totalWaves - 1) : 1;
+    const maxTier = 1 + progress * 15;
+    const unlocked = regular.filter((id) => enemyProfile(id).tier <= maxTier);
+    const pool = unlocked.length > 0 ? unlocked : [regular[0]];
+    return pool[Math.floor(Math.random() * pool.length)];
+  }
+
+  enqueueWave(wave, waveNumber) {
     const count = Phaser.Math.Clamp(Math.round(wave.count || 1), 1, 5);
     const oy = [-16, 16, 0, -28, 28];
     for (let i = 0; i < count; i++) {
@@ -490,7 +509,8 @@ export class BrawlScene extends Phaser.Scene {
         ),
         index: i,
         count,
-        // Alternate sides for groups so punks close in from both edges when
+        charId: this.pickEnemyType(waveNumber || 0, i, count),
+        // Alternate sides for groups so enemies close in from both edges when
         // the screen has room for it.
         preferRight: i % 2 === 1
       });
@@ -529,7 +549,7 @@ export class BrawlScene extends Phaser.Scene {
     const spot = this.spawnQueue.shift();
     const x = this.edgeSpawnX(spot.preferRight);
     const lane = spot.lane;
-    const enemy = new Enemy(this, x, lane);
+    const enemy = new Enemy(this, x, lane, spot.charId);
     this.enemyGroup.add(enemy);
 
     // Re-assert the collision shape in case the physics group touched it.
@@ -677,11 +697,12 @@ export class BrawlScene extends Phaser.Scene {
           heavy || result.ko
         );
         haptic(result.ko || heavy ? 'impact' : 'tick');
+        const mul = (enemy.profile && enemy.profile.scoreMul) || 1;
         this.addScore(
-          playerAttack.def.score + (result.ko ? SCORE_KO : 0),
+          Math.round(playerAttack.def.score * mul + (result.ko ? SCORE_KO * mul : 0)),
           enemy.x,
           enemy.y - 112 * es,
-          result.ko
+          result.ko || enemy.isBoss
         );
         if (result.ko) this.onEnemyKO(enemy, heavy);
         if (this.player.state === 'dead') break;

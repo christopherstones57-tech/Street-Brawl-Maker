@@ -56,7 +56,7 @@
   <text x="540" y="272" font-size="21" font-weight="700" fill="#fde68a">SIDE-SCROLLING STREET FIGHTING</text>
   <text x="540" y="302" font-size="21" font-weight="700" fill="#fde68a">+ A BUILT-IN PIXEL ANIMATION EDITOR</text>
 
-  <text x="66" y="360" font-size="18" font-weight="700" fill="#e5e7eb">256×512 SHEETS · 10 FRAMES · 256-COLOUR PALETTES · DRAGGABLE HITBOXES · WINDOWS + BROWSER</text>
+  <text x="66" y="360" font-size="18" font-weight="700" fill="#e5e7eb">256×512 SHEETS · 16 FRAMES · 256-COLOUR PALETTES · DRAGGABLE HITBOXES · WINDOWS + BROWSER</text>
 
   <!-- emblem: sunburst + pixel hydrant -->
   <g transform="translate(1408 196)">

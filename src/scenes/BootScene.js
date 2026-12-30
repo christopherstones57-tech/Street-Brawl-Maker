@@ -2,10 +2,9 @@
 // files), prepares the editable character sheets and prop library, then hands
 // over to the brawl.
 
-import { buildBuiltinCharacter } from '../art/characterArt.js';
+import { ensureCharacterStore } from '../art/characterArt.js';
 import { buildBuiltinProps } from '../art/propArt.js';
 import { buildStageTextures } from '../art/stageArt.js';
-import { characterStore } from '../characters/characterStore.js';
 import { propStore } from '../props/propStore.js';
 import { stageStore } from '../stage/stageStore.js';
 import { loadProject, enableAutoSave } from '../project/projectStore.js';
@@ -16,12 +15,7 @@ export class BootScene extends Phaser.Scene {
   }
 
   create() {
-    if (!characterStore.ready) {
-      characterStore.init({
-        player: buildBuiltinCharacter('player'),
-        enemy: buildBuiltinCharacter('enemy')
-      });
-    }
+    ensureCharacterStore();
     if (!propStore.ready) {
       propStore.init(buildBuiltinProps());
     }
