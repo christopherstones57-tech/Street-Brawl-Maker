@@ -169,6 +169,35 @@ export function deleteCharacterFrame(char, slot) {
   return true;
 }
 
+/// Insert a blank frame after the given slot: every later frame shifts down
+/// one slot, the new slot is cleared and the character's frame count grows by
+/// one. Returns the slot of the new blank frame, or -1 when the sheet is full.
+export function insertBlankFrameAfter(char, slot) {
+  if (!char) return -1;
+  const count = clampFrameCount(char.frameCount);
+  if (count >= FRAME_COUNT) return -1;
+  const n = Number(slot);
+  const insertAt = Number.isFinite(n)
+    ? Math.max(0, Math.min(count, Math.round(n) + 1))
+    : count;
+  const px = char.pixels;
+  for (let s = count - 1; s >= insertAt; s--) {
+    for (let fy = 0; fy < FRAME_H; fy++) {
+      const srcRow = framePixelIndex(s, 0, fy);
+      const dstRow = framePixelIndex(s + 1, 0, fy);
+      for (let fx = 0; fx < FRAME_W; fx++) {
+        px[dstRow + fx] = px[srcRow + fx];
+      }
+    }
+  }
+  for (let fy = 0; fy < FRAME_H; fy++) {
+    const row = framePixelIndex(insertAt, 0, fy);
+    px.fill(0, row, row + FRAME_W);
+  }
+  char.frameCount = count + 1;
+  return insertAt;
+}
+
 /// Re-pack a ten-frame sheet saved by an older version into the sixteen-frame
 /// layout, copying each old role to its new slot and leaving the extra frames
 /// empty. The sheet dimensions did not change, only the slot meaning.

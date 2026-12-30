@@ -185,6 +185,8 @@ export class Player extends Fighter {
     const movingX = Math.abs(axis) > 0.15;
     const movingY = Math.abs(axisY) > 0.15;
 
+    // Horizontal and depth movement apply together, so holding a sideways
+    // direction and an up/down direction walks diagonally across the street.
     if (movingY) {
       this.moveLane(axisY * PHYSICS.depthSpeed * (delta / 1000));
     }

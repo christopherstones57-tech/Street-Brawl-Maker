@@ -367,11 +367,25 @@ export class HudScene extends Phaser.Scene {
       .setDisplaySize(22, 22)
       .setTint(0xf2c14e)
       .setAlpha(0.75);
+    // Small dots on the diagonals show the stick moves in all eight ways.
+    const diagR = joy.r * 0.64 * 0.72;
+    const diagDots = [];
+    for (const [sx, sy] of [
+      [-1, -1],
+      [1, -1],
+      [-1, 1],
+      [1, 1]
+    ]) {
+      diagDots.push(
+        this.add
+          .circle(joy.x + sx * diagR, joy.y + sy * diagR, 2.5, 0xf2c14e, 0.55)
+      );
+    }
     const knob = this.add
       .circle(joy.x, joy.y, joy.r * 0.4, 0xe63946, 1)
       .setStrokeStyle(3, 0xfff1d6, 1);
 
-    this.root.add([base, inner, leftIcon, rightIcon, upIcon, downIcon, knob]);
+    this.root.add([base, inner, leftIcon, rightIcon, upIcon, downIcon, ...diagDots, knob]);
     this.joy = joy;
     this.joyKnob = knob;
 
@@ -442,9 +456,11 @@ export class HudScene extends Phaser.Scene {
     const ox = dx * k;
     const oy = dy * k;
     this.joyKnob.setPosition(this.joy.x + ox, this.joy.y + oy);
-    let value = Phaser.Math.Clamp(ox / max, -1, 1);
+    // Per-axis values let a diagonal drag push both axes at full strength, so
+    // walking diagonally is as quick as walking straight.
+    let value = Phaser.Math.Clamp(dx / max, -1, 1);
     if (Math.abs(value) < 0.14) value = 0;
-    let valueY = Phaser.Math.Clamp(oy / max, -1, 1);
+    let valueY = Phaser.Math.Clamp(dy / max, -1, 1);
     if (Math.abs(valueY) < 0.18) valueY = 0;
     this.intent.touchAxis = value;
     this.intent.touchAxisY = valueY;
@@ -846,8 +862,8 @@ export class HudScene extends Phaser.Scene {
     const subH = 18;
     const hintSize = height < 430 ? 11 : 14;
     const hintText = HAS_TOUCH
-      ? 'Joystick \u2192 move in any direction  \u00b7  Hand \u2192 punch  \u00b7  Boots \u2192 kick\nUp arrow \u2192 jump  \u00b7  Diagonal arrow \u2192 flying kick\nFlame \u2192 special (3 per run). Clear all 5 punks to win.'
-      : 'A / D or \u2190 / \u2192  move  \u00b7  W / S or \u2191 / \u2193  move up & down\nSpace  jump  \u00b7  J  punch  \u00b7  K  kick  \u00b7  L  flying kick  \u00b7  E  special\nP  pause  \u00b7  M  music. Clear all 5 punks to win. You have 3 specials.\nGamepad: stick/D-pad move \u00b7 A jump \u00b7 X punch \u00b7 B kick \u00b7 Y flying kick \u00b7 LB/RB special \u00b7 Start pause';
+      ? 'Joystick \u2192 move in any direction  \u00b7  Hand \u2192 punch  \u00b7  Boots \u2192 kick\nUp arrow \u2192 jump  \u00b7  Diagonal arrow \u2192 flying kick\nFlame \u2192 special (3 per run). Clear all waves to win.'
+      : 'A / D or \u2190 / \u2192  move  \u00b7  W / S or \u2191 / \u2193  depth (hold both to walk diagonally)\nSpace  jump  \u00b7  J  punch  \u00b7  K  kick  \u00b7  L  flying kick  \u00b7  E  special\nP  pause  \u00b7  M  music. Clear all waves to win. You have 3 specials.\nGamepad: stick/D-pad move in all 8 ways \u00b7 A jump \u00b7 X punch \u00b7 B kick \u00b7 Y flying kick \u00b7 LB/RB special \u00b7 Start pause';
     const hintH = (HAS_TOUCH ? 3 : 4) * hintSize * 1.55 + 16;
     const hiH = 22;
     const promptH = 44;
