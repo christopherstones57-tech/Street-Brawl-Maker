@@ -6,6 +6,8 @@ import {
   ATTACKS,
   PHYSICS,
   PLAYER,
+  THROW,
+  STAGE_WIDTH,
   LANE_MIN_Y,
   LANE_MAX_Y,
   attackBox
@@ -35,6 +37,7 @@ export class Player extends Fighter {
     this.hurtTime = 0;
     this.invulnUntil = 0;
     this.animTime = 0;
+    this.grabTarget = null;
     this.reset(x, y);
   }
 
@@ -58,6 +61,7 @@ export class Player extends Fighter {
     this.state = 'idle';
     this.stateTime = 0;
     this.animTime = 0;
+    this.grabTarget = null;
     this.hitSet.clear();
     this.setFacing(1);
     this.playFrame(this.animSet.idle[0]);
@@ -126,6 +130,24 @@ export class Player extends Fighter {
       return;
     }
 
+    if (this.state === 'grab') {
+      this.updateGrab(time, intent);
+      this.updateShadow();
+      return;
+    }
+
+    if (this.state === 'throw') {
+      this.setVelocityX(this.stateTime < 80 ? this.facing * 26 : 0);
+      this.playFrame(this.animSet.punch[Math.min(1, this.animSet.punch.length - 1)]);
+      if (this.stateTime >= 240) {
+        this.state = 'idle';
+        this.stateTime = 0;
+        this.setVelocityX(0);
+      }
+      this.updateShadow();
+      return;
+    }
+
     if (
       this.state === 'punch' ||
       this.state === 'kick' ||
@@ -164,7 +186,9 @@ export class Player extends Fighter {
       return;
     }
     if (intent.punch) {
-      this.startGroundAttack('punch');
+      const target =
+        this.scene && this.scene.findGrabTarget ? this.scene.findGrabTarget(this) : null;
+      if (!target || !this.startGrab(target)) this.startGroundAttack('punch');
       this.updateShadow();
       return;
     }
@@ -211,6 +235,76 @@ export class Player extends Fighter {
       this.playLoop('idle', this.stateTime, 2.2);
     }
     this.updateShadow();
+  }
+
+  /// Grab an adjacent enemy: punch while next to one holds them in front. The
+  /// enemy cannot act while held and the grab breaks on its own after a short
+  /// time unless punched again to throw.
+  startGrab(enemy) {
+    if (!enemy || enemy.state === 'dead') return false;
+    if (!enemy.beginGrab(this)) return false;
+    this.state = 'grab';
+    this.stateTime = 0;
+    this.grabTarget = enemy;
+    this.hitSet.clear();
+    this.setVelocityX(0);
+    this.setFacing(enemy.x >= this.x ? 1 : -1);
+    playSfx('punch');
+    haptic('tick');
+    if (this.scene.onPlayerGrab) this.scene.onPlayerGrab(this, enemy);
+    return true;
+  }
+
+  updateGrab(time, intent) {
+    this.setVelocityX(0);
+    const target = this.grabTarget;
+    if (!target || target.isDestroyed || target.state !== 'grabbed') {
+      this.grabTarget = null;
+      this.state = 'idle';
+      this.stateTime = 0;
+      return;
+    }
+    // Hold the enemy right in front on the same lane.
+    target.groundY = this.groundY;
+    target.x = Phaser.Math.Clamp(
+      this.x + this.facing * 25 * (this.depthScale || 1),
+      56,
+      STAGE_WIDTH - 56
+    );
+    target.y = target.groundY;
+    target.syncDepth();
+    target.updateShadow();
+    this.playFrame(this.animSet.punch[0]);
+
+    if (this.stateTime >= THROW.grabMs) {
+      this.endGrab(time);
+      this.state = 'idle';
+      this.stateTime = 0;
+      return;
+    }
+    if (intent.punch) this.startThrow(time);
+  }
+
+  endGrab(time) {
+    const target = this.grabTarget;
+    this.grabTarget = null;
+    if (target && !target.isDestroyed && target.state === 'grabbed') {
+      target.endGrab(time);
+    }
+  }
+
+  startThrow(time) {
+    const target = this.grabTarget;
+    this.grabTarget = null;
+    if (target && !target.isDestroyed && target.state === 'grabbed') {
+      target.startThrow(this.facing);
+    }
+    this.state = 'throw';
+    this.stateTime = 0;
+    this.setVelocityX(0);
+    playSfx('kick');
+    haptic('impact');
+    if (this.scene.onPlayerThrow) this.scene.onPlayerThrow(this, target, time);
   }
 
   startJump(axis) {
@@ -308,6 +402,7 @@ export class Player extends Fighter {
   takeHit(damage, sourceX, knockback, stun, time) {
     if (this.state === 'dead') return false;
     if (time < this.invulnUntil) return false;
+    if (this.grabTarget) this.endGrab(time);
 
     this.health = Math.max(0, this.health - damage);
     this.invulnUntil = time + 950;

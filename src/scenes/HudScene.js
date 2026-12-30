@@ -180,6 +180,15 @@ export class HudScene extends Phaser.Scene {
     this.joy = null;
     this.joyKnob = null;
     this.joyPointerId = null;
+    if (this.comboFadeTween) {
+      this.comboFadeTween.stop();
+      this.comboFadeTween = null;
+    }
+    if (this.comboPopTween) {
+      this.comboPopTween.stop();
+      this.comboPopTween = null;
+    }
+    this.comboText = null;
     if (this.intent) {
       this.intent.touchAxis = 0;
       this.intent.touchAxisY = 0;
@@ -296,6 +305,18 @@ export class HudScene extends Phaser.Scene {
       .setTint(0xfef3c7);
 
     this.root.add([this.scoreText, this.enemyText, this.hiText, pauseBase, pauseIcon]);
+
+    // Combo counter, shown under the bar while a hit chain is running.
+    this.comboText = this.makeText(width / 2, 74, '', {
+      fontStyle: 'bold',
+      fontSize: `${Phaser.Math.Clamp(Math.floor(width * 0.062), 20, 34)}px`,
+      color: '#fde047',
+      stroke: '#1b1420',
+      strokeThickness: 6
+    })
+      .setOrigin(0.5, 0)
+      .setVisible(false);
+    this.root.add(this.comboText);
   }
 
   buildKeyLegend() {
@@ -688,6 +709,44 @@ export class HudScene extends Phaser.Scene {
       const on = p.specials > 0;
       this.buttons.special.base.setAlpha(on ? 1 : 0.45);
       this.buttons.special.icon.setAlpha(on ? 1 : 0.45);
+    }
+
+    if (this.comboText) {
+      const combo = b.phase === 'playing' ? b.combo || 0 : 0;
+      if (combo >= 2) {
+        if (this.comboFadeTween) {
+          this.comboFadeTween.stop();
+          this.comboFadeTween = null;
+        }
+        if (this.comboPopTween) {
+          this.comboPopTween.stop();
+          this.comboPopTween = null;
+        }
+        this.comboText.setText(`COMBO x${combo}`);
+        this.comboText.setVisible(true).setAlpha(1).setScale(1.22);
+        this.comboPopTween = this.tweens.add({
+          targets: this.comboText,
+          scale: 1,
+          duration: 130,
+          ease: 'Back.easeOut'
+        });
+      } else if (this.comboText.visible && !this.comboFadeTween) {
+        if (b.phase !== 'playing') {
+          this.comboText.setVisible(false).setAlpha(1).setScale(1);
+        } else {
+          this.comboText.setScale(1);
+          this.comboFadeTween = this.tweens.add({
+            targets: this.comboText,
+            alpha: 0,
+            duration: 340,
+            ease: 'Quad.easeIn',
+            onComplete: () => {
+              this.comboFadeTween = null;
+              if (this.comboText) this.comboText.setVisible(false).setAlpha(1);
+            }
+          });
+        }
+      }
     }
   }
 

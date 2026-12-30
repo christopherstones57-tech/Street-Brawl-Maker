@@ -69,16 +69,16 @@ export class Fighter extends Phaser.Physics.Arcade.Sprite {
   }
 
   /// Move across the walkable lane, keeping within the street bounds. Returns
-  /// true when the fighter actually moved.
+  /// true when the fighter actually moved. A grounded fighter's sprite is moved
+  /// directly: resetting the physics body here would wipe the pending sideways
+  /// step and velocity, freezing diagonal movement.
   moveLane(dy) {
     if (!Number.isFinite(dy) || dy === 0) return false;
     const next = Phaser.Math.Clamp(this.groundY + dy, LANE_MIN_Y, LANE_MAX_Y);
     if (Math.abs(next - this.groundY) < 0.001) return false;
     this.groundY = next;
-    if (this.grounded && this.body && this.body.enable) {
-      const vx = this.body.velocity.x;
-      this.body.reset(this.x, next);
-      this.setVelocityX(vx);
+    if (this.grounded) {
+      this.y = next;
     }
     this.syncDepth();
     return true;

@@ -8,6 +8,7 @@
 import {
   ATTACKS,
   ENEMY,
+  THROW,
   STAGE_WIDTH,
   LANE_MIN_Y,
   LANE_MAX_Y,
@@ -55,6 +56,10 @@ export class Enemy extends Fighter {
     this.avoidLaneDir = 0;
     this.avoidObstacle = null;
     this.entered = false;
+    this.grabbedBy = null;
+    this.throwDir = 1;
+    this.throwHitSet = new Set();
+    this.downDuration = 850;
 
     const base = ATTACKS.enemyPunch;
     const durMul = profile.attackDurationMul || 1;
@@ -67,6 +72,102 @@ export class Enemy extends Fighter {
       activeStart: base.activeStart * durMul,
       activeEnd: base.activeEnd * durMul
     };
+  }
+
+  /// Start being held by the player: the enemy stops acting and is posed by
+  /// the player each frame until thrown or the grab breaks.
+  beginGrab(player) {
+    if (this.state === 'dead') return false;
+    this.state = 'grabbed';
+    this.stateTime = 0;
+    this.grabbedBy = player;
+    this.hitStreak = 0;
+    this.retreatUntil = 0;
+    this.setVelocityX(0);
+    this.setAngle(0);
+    if (this.body) {
+      this.body.enable = false;
+      this.body.allowGravity = false;
+    }
+    this.playFrame(this.animSet.hurt[0]);
+    return true;
+  }
+
+  endGrab(time) {
+    if (this.state !== 'grabbed') return;
+    this.grabbedBy = null;
+    this.state = 'chase';
+    this.stateTime = 0;
+    this.setAngle(0);
+    if (this.body) {
+      this.body.enable = true;
+      this.body.allowGravity = false;
+      this.body.reset(this.x, this.groundY);
+    }
+    this.attackCooldownUntil = Math.max(this.attackCooldownUntil, (time || 0) + 620);
+    this.syncDepth();
+    this.updateShadow();
+  }
+
+  startThrow(dir) {
+    if (this.state !== 'grabbed') return false;
+    this.grabbedBy = null;
+    this.state = 'thrown';
+    this.stateTime = 0;
+    this.throwDir = dir >= 0 ? 1 : -1;
+    this.throwHitSet.clear();
+    this.setVelocityX(0);
+    if (this.body) {
+      this.body.enable = false;
+      this.body.allowGravity = false;
+    }
+    return true;
+  }
+
+  updateThrown(delta) {
+    const t = Math.min(1, this.stateTime / THROW.flightMs);
+    this.x = Phaser.Math.Clamp(
+      this.x + this.throwDir * THROW.speed * (delta / 1000),
+      56,
+      STAGE_WIDTH - 56
+    );
+    const arc = Math.sin(t * Math.PI);
+    this.y = this.groundY - arc * 36 * (this.depthScale || 1);
+    this.setAngle(this.throwDir * 82 * arc);
+    this.playFrame(this.animSet.hurt[0]);
+    this.updateShadow();
+  }
+
+  /// Damage and knock the enemy down (flying bodies and the landing of a
+  /// throw). Returns { hit, ko } like takeHit.
+  knockDown(def, sourceX, time, duration = 850) {
+    if (this.state === 'dead') return { hit: false, ko: false };
+    this.health -= def.damage;
+    this.flash(0xffffff, 80);
+    const dir = sourceX <= this.x ? 1 : -1;
+    if (this.health <= 0) {
+      this.health = 0;
+      this.state = 'dead';
+      this.stateTime = 0;
+      this.setAngle(0);
+      this.setVelocityX(0);
+      if (this.body) this.body.enable = false;
+      return { hit: true, ko: true };
+    }
+    this.state = 'down';
+    this.stateTime = 0;
+    this.downDuration = duration;
+    this.hitStreak = 0;
+    this.retreatUntil = 0;
+    this.lastHitAt = time || this.lastHitAt;
+    if (this.body) {
+      this.body.enable = true;
+      this.body.allowGravity = false;
+    }
+    this.setVelocityX(dir * (def.knockback || 180));
+    this.setAngle(dir * 72);
+    this.playFrame(this.animSet.hurt[0]);
+    return { hit: true, ko: false };
   }
 
   recentlyHit(time) {
@@ -155,6 +256,34 @@ export class Enemy extends Fighter {
     this.stateTime += delta;
 
     if (this.state === 'dead') {
+      this.updateShadow();
+      return;
+    }
+
+    if (this.state === 'grabbed') {
+      // Held by the player: the player poses this enemy each frame.
+      this.setVelocityX(0);
+      this.playFrame(this.animSet.hurt[0]);
+      this.updateShadow();
+      return;
+    }
+
+    if (this.state === 'thrown') {
+      this.updateThrown(delta);
+      return;
+    }
+
+    if (this.state === 'down') {
+      const damp = Math.max(0, 1 - delta * 0.008);
+      if (this.body && this.body.enable) this.setVelocityX(this.body.velocity.x * damp);
+      this.playFrame(this.animSet.hurt[0]);
+      if (this.stateTime >= this.downDuration) {
+        this.state = 'chase';
+        this.stateTime = 0;
+        this.setVelocityX(0);
+        this.setAngle(0);
+        this.attackCooldownUntil = Math.max(this.attackCooldownUntil, time + 520);
+      }
       this.updateShadow();
       return;
     }
@@ -350,6 +479,7 @@ export class Enemy extends Fighter {
     this.state = 'hurt';
     this.stateTime = 0;
     this.hurtTime = (def.stun || 260) * (this.isBoss ? 0.68 : 1);
+    this.setAngle(0);
     this.playFrame(this.animSet.hurt[0]);
 
     if (!this.isBoss && this.hitStreak >= 2) {

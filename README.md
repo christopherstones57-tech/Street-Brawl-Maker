@@ -1,6 +1,6 @@
 # Street Brawl Maker
 
-Version 0.8.0
+Version 0.9.0
 
 A 2D side-scrolling beat 'em up with built-in character, prop and stage editors plus dynamic weather. Play as Rex against sixteen enemy types and five bosses, draw and recolour the smooth vector-painted fighters, edit the roadside buildings and street furniture, import PNG sprites or whole sprite sheets, create your own enemies, or build your own scrolling stage with parallax layers, placed props, solid obstacles, enemy waves and weather, then playtest it straight away.
 
@@ -11,11 +11,13 @@ Everything runs client-side with no build step: plain HTML, CSS, ES modules and 
 - **Playable street brawl** — a Final Fight-style street stage with a built-in fighter (Rex), sixteen enemy types (from the street punk to the rival) and five bosses (King Titan, Madam Viper, Iron Jaw, Night Wolf and General Chaos). Move left and right and up and down across the street lane, jump, punch, kick, flying kick and fire three limited special moves; clear the stage's waves to win or get knocked out and retry. Enemies unlock as the stage goes on, and the last enemy of the final wave is a larger, tougher boss.
 - **Better looking characters** — every built-in fighter is painted with smooth canvas shapes (gradients, tapered limbs, faces, hair, clothes and gear) at a supersampled resolution, then quantised into the editable 256-colour indexed sheet, so they look detailed rather than blocky pixel art.
 - **Hitboxes and hurtboxes** — attacks connect through editable hitbox and hurtbox rectangles; hits reduce health, cause knockback and can KO. The HUD shows health, special stocks, score and enemies remaining.
+- **Combo counter** — consecutive hits raise a COMBO counter on the HUD that pops with every hit and fades out after a short pause without a hit; chains of three or more hits add a small extra score bonus per hit (up to +30).
+- **Throws** — punch while adjacent to an enemy to grab them: the enemy cannot act while held and the grab breaks on its own after a short time (or if you get hit). Punch again to throw them forward: their flying body damages and knocks down any enemies in its path, and the thrown enemy is knocked down on landing too.
 - **Depth movement and scaling** — up/down movement shifts fighters between the houses and the viewer. Characters stay facing sideways while walking in depth, scale up slightly toward the viewer and down toward the houses, and sort by depth. Hits only land when fighters share a similar lane.
 - **Enemy roster and bosses** — sixteen enemies with their own looks and combat numbers (health, speed, damage, cooldowns and score) plus five bigger, heavier-hitting bosses. Any enemy made in the character editor or imported character joins the roster and can show up in waves.
 - **Enemy AI** — enemies walk in from the left or right edges of the screen when a wave triggers, then chase and line up in depth, take turns attacking, step away from nearby swings, and back off for a moment after repeated hits so they cannot be stun-locked. Live enemies are kept inside the visible street and walkable lane, so they never vanish off-screen with only a shadow left behind.
 - **Diagonal walking** — move left/right and up/down across the street at the same time: the on-screen joystick moves in all eight directions (with diagonal dots around the stick), keyboard A/D + W/S or arrows combine, and gamepad sticks/D-pads combine, so you can cut diagonally across the lane while walking.
-- **Controls** — on a touch screen, use the on-screen joystick (all eight directions) and symbol buttons. On a keyboard: A/D or left/right to move, W/S or up/down to move across the lane (hold both to walk diagonally), Space to jump, J to punch, K to kick, L for a flying kick, E for the special, P or Esc to pause, M to toggle music, C for the character editor, B for the prop editor, T for the stage editor and G for the Save / Share screen. On a gamepad (including Windows controllers): left stick or D-pad to move in all eight directions, A to jump, X to punch, B to kick, Y for a flying kick, LB/RB or triggers for the special and Start to start, pause or resume.
+- **Controls** — on a touch screen, use the on-screen joystick (all eight directions) and symbol buttons. On a keyboard: A/D or left/right to move, W/S or up/down to move across the lane (hold both to walk diagonally), Space to jump, J to punch (next to an enemy it grabs, press again to throw), K to kick, L for a flying kick, E for the special, P or Esc to pause, M to toggle music, C for the character editor, B for the prop editor, T for the stage editor and G for the Save / Share screen. On a gamepad (including Windows controllers): left stick or D-pad to move in all eight directions, A to jump, X to punch, B to kick, Y for a flying kick, LB/RB or triggers for the special and Start to start, pause or resume.
 - **Happy hardcore soundtrack and sound effects** — a long looping 64-bar procedural happy hardcore tune at 172 BPM (four-on-the-floor kick, claps, offbeat hats, donk bass, rave stabs, arps and a euphoric lead) played through the Web Audio API, so it needs no audio files. Combat and menus have distinct synthesised sound effects for punch, kick, flying kick, jump, hit, KO, special move and menu clicks, triggered from the matching events. The pause menu provides separate Music and SFX volume controls (0–100% in 10% steps); music ducks while paused and can be muted with M.
 - **Character animation editor** — open **Char Editor** from the title screen or the end screen (or press C). Switch between every character with the arrows or the **CHARACTERS** roster picker (player, sixteen enemies, five bosses and anything made or imported).
 - **Sixteen-frame sheets** — each character uses a 256×512 sheet arranged as a 4×4 grid of 64×128 cells, with up to sixteen animation frames: Idle A/B, Walk A–D, Jump, Punch A/B, Kick A/B, Fly Kick A/B, Special A/B and Hurt.
@@ -74,6 +76,7 @@ src/scenes/StageEditorScene.js Stage builder with layer, prop, wave and weather 
 src/scenes/ProjectScene.js     Play, save, export and import project screen
 src/layout.js                  Responsive playfield and touch-band layout
 scripts/check-syntax.mjs       Module syntax check used by CI
+scripts/sync-version.mjs       Copies the game.json version into the desktop wrapper
 desktop/                       Tauri Windows wrapper (src-tauri: Rust shell and config)
 .github/workflows/             CI: Windows exe, HTML5 zip, dist branch and GitHub release
 vendor/                        Phaser 4 runtime and icon symbols (with licenses)
@@ -83,6 +86,6 @@ assets/icon.png                App icon
 ## Builds
 
 - **Browser / HTML5:** zip `index.html`, `game.json`, `src/`, `styles/`, `vendor/` and `assets/` (with `index.html` at the root) and upload as an HTML5 build.
-- **Windows `.exe`:** a small Tauri (WebView2) wrapper in `desktop/`. GitHub Actions builds a standalone `Street-Brawl-Maker-Windows.exe` and publishes it alongside `Street-Brawl-Maker-HTML5.zip` on the `dist` branch and to the GitHub release for version `0.8.0`.
+- **Windows `.exe`:** a small Tauri (WebView2) wrapper in `desktop/`. GitHub Actions syncs the wrapper's version from `game.json` (`scripts/sync-version.mjs`), builds a standalone `Street-Brawl-Maker-Windows.exe` (checked to carry the same version as `game.json`) and publishes it alongside `Street-Brawl-Maker-HTML5.zip` on the `dist` branch and to the GitHub release for version `0.9.0`.
 
 To build the Windows exe locally, copy `index.html`, `game.json`, `src/`, `styles/`, `vendor/` and `assets/` into `desktop/app/`, run `npx tauri icon ../assets/icon.png` from `desktop/`, then `npm install` and `npm run build`; the exe lands in `desktop/src-tauri/target/release/`.

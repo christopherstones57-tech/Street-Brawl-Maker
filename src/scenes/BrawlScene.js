@@ -5,6 +5,7 @@
 
 import {
   ATTACKS,
+  COMBO,
   ENEMY,
   GROUND_Y,
   LANE_MIN_Y,
@@ -13,6 +14,7 @@ import {
   MAX_ACTIVE_ENEMIES,
   SCORE_KO,
   STAGE_WIDTH,
+  THROW,
   boxesOverlap,
   hurtBox
 } from '../combat.js';
@@ -64,6 +66,8 @@ export class BrawlScene extends Phaser.Scene {
     this.padPrev = {};
     this.score = 0;
     this.killed = 0;
+    this.combo = 0;
+    this.comboExpireAt = 0;
     this.highScore = getHighScore();
     this.newHighScore = false;
     this.runToken = 0;
@@ -388,6 +392,8 @@ export class BrawlScene extends Phaser.Scene {
 
     this.score = 0;
     this.killed = 0;
+    this.combo = 0;
+    this.comboExpireAt = 0;
     this.highScore = getHighScore();
     this.newHighScore = false;
     this.waveIndex = 0;
@@ -655,6 +661,11 @@ export class BrawlScene extends Phaser.Scene {
 
     if (time < this.ignoreActionsUntil) this.clearActions();
 
+    if (this.combo > 0 && time >= this.comboExpireAt) {
+      this.combo = 0;
+      this.emitHud();
+    }
+
     this.player.update(time, delta, intent);
     this.clearActions();
 
@@ -669,7 +680,127 @@ export class BrawlScene extends Phaser.Scene {
       this.keepEnemyInArena(enemy);
     }
 
+    this.updateThrows(time, delta);
     this.resolveAttacks(time);
+  }
+
+  /// The nearest enemy close enough to grab: adjacent along the street and on
+  /// the same lane, preferring the side the player is facing.
+  findGrabTarget(player) {
+    if (this.phase !== 'playing' || this.paused) return null;
+    let best = null;
+    let bestScore = Infinity;
+    for (const enemy of this.enemies) {
+      if (!enemy || enemy.isDestroyed) continue;
+      if (
+        enemy.state === 'dead' ||
+        enemy.state === 'grabbed' ||
+        enemy.state === 'thrown' ||
+        enemy.state === 'down'
+      ) {
+        continue;
+      }
+      if (Math.abs(enemy.groundY - player.groundY) > DEPTH_TOLERANCE) continue;
+      const dx = enemy.x - player.x;
+      const dist = Math.abs(dx);
+      if (dist > THROW.grabRangeX) continue;
+      const inFront = (dx >= 0 ? 1 : -1) === player.facing;
+      const score = dist - (inFront ? 10 : 0);
+      if (score < bestScore) {
+        bestScore = score;
+        best = enemy;
+      }
+    }
+    return best;
+  }
+
+  registerCombo(time) {
+    this.combo += 1;
+    this.comboExpireAt = time + COMBO.windowMs;
+    return this.combo;
+  }
+
+  comboBonus(combo) {
+    if (combo < COMBO.minBonusCombo) return 0;
+    return Math.min(COMBO.bonusMax, (combo - COMBO.minBonusCombo + 1) * COMBO.bonusStep);
+  }
+
+  /// Flying thrown enemies: they pass through the lane damaging and knocking
+  /// down any enemy in their path, then land and go down themselves.
+  updateThrows(time) {
+    for (const enemy of this.enemies) {
+      if (!enemy || enemy.isDestroyed || enemy.state !== 'thrown') continue;
+      for (const other of this.enemies) {
+        if (!other || other === enemy || other.isDestroyed) continue;
+        if (
+          other.state === 'dead' ||
+          other.state === 'thrown' ||
+          other.state === 'grabbed'
+        ) {
+          continue;
+        }
+        if (enemy.throwHitSet.has(other)) continue;
+        if (Math.abs(other.groundY - enemy.groundY) > DEPTH_TOLERANCE + 8) continue;
+        const reach = 26 * (enemy.depthScale || 1) + 15 * (other.depthScale || 1);
+        if (Math.abs(other.x - enemy.x) > reach) continue;
+        enemy.throwHitSet.add(other);
+        const result = other.knockDown(
+          { damage: THROW.damage, knockback: THROW.knockback },
+          enemy.x - enemy.throwDir * 12,
+          time,
+          THROW.downMs
+        );
+        if (!result.hit) continue;
+        const combo = this.registerCombo(time);
+        const bonus = this.comboBonus(combo);
+        const mul = (other.profile && other.profile.scoreMul) || 1;
+        const es = other.depthScale || 1;
+        playSfx(result.ko ? 'ko' : 'hit');
+        this.spawnHit(other.x, other.y - 62 * es, true);
+        haptic('impact');
+        this.addScore(
+          Math.round(THROW.score * mul + (result.ko ? SCORE_KO * mul : 0) + bonus),
+          other.x,
+          other.y - 112 * es,
+          true
+        );
+        if (result.ko) this.onEnemyKO(other, true);
+      }
+      if (enemy.state === 'thrown' && enemy.stateTime >= THROW.flightMs) {
+        this.finishThrow(enemy, time);
+      }
+    }
+  }
+
+  finishThrow(enemy, time) {
+    enemy.setAngle(0);
+    enemy.y = enemy.groundY;
+    if (enemy.body) {
+      enemy.body.enable = true;
+      enemy.body.allowGravity = false;
+      enemy.body.reset(enemy.x, enemy.groundY);
+    }
+    const result = enemy.knockDown(
+      { damage: THROW.selfDamage, knockback: THROW.knockback * 0.45 },
+      enemy.x - enemy.throwDir * 12,
+      time,
+      THROW.downMs
+    );
+    if (!result.hit) return;
+    const combo = this.registerCombo(time);
+    const bonus = this.comboBonus(combo);
+    const mul = (enemy.profile && enemy.profile.scoreMul) || 1;
+    const es = enemy.depthScale || 1;
+    playSfx(result.ko ? 'ko' : 'hit');
+    this.spawnHit(enemy.x, enemy.y - 56 * es, true);
+    haptic('impact');
+    this.addScore(
+      Math.round(THROW.score * mul + (result.ko ? SCORE_KO * mul : 0) + bonus),
+      enemy.x,
+      enemy.y - 112 * es,
+      true
+    );
+    if (result.ko) this.onEnemyKO(enemy, true);
   }
 
   resolveAttacks(time) {
@@ -677,7 +808,14 @@ export class BrawlScene extends Phaser.Scene {
 
     if (playerAttack) {
       for (const enemy of this.enemies) {
-        if (enemy.state === 'dead' || playerAttack.hitSet.has(enemy)) continue;
+        if (
+          enemy.state === 'dead' ||
+          enemy.state === 'thrown' ||
+          enemy.state === 'grabbed' ||
+          playerAttack.hitSet.has(enemy)
+        ) {
+          continue;
+        }
         if (Math.abs(this.player.groundY - enemy.groundY) > DEPTH_TOLERANCE) continue;
         if (!boxesOverlap(playerAttack.box, hurtBox(enemy))) continue;
 
@@ -697,9 +835,15 @@ export class BrawlScene extends Phaser.Scene {
           heavy || result.ko
         );
         haptic(result.ko || heavy ? 'impact' : 'tick');
+        const combo = this.registerCombo(time);
+        const comboBonus = this.comboBonus(combo);
         const mul = (enemy.profile && enemy.profile.scoreMul) || 1;
         this.addScore(
-          Math.round(playerAttack.def.score * mul + (result.ko ? SCORE_KO * mul : 0)),
+          Math.round(
+            playerAttack.def.score * mul +
+              (result.ko ? SCORE_KO * mul : 0) +
+              comboBonus
+          ),
           enemy.x,
           enemy.y - 112 * es,
           result.ko || enemy.isBoss

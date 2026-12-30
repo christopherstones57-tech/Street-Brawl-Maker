@@ -104,6 +104,29 @@ export const ATTACKS = {
 
 export const SCORE_KO = 300;
 
+// Combo counter: hits chained inside the window keep the counter rising, and
+// chains of three or more earn a small extra score bonus per hit.
+export const COMBO = {
+  windowMs: 1500,
+  minBonusCombo: 3,
+  bonusStep: 5,
+  bonusMax: 30
+};
+
+// Throw move: punching an adjacent enemy grabs it, punching again throws it
+// forward as a flying body that knocks down and hurts enemies in its path.
+export const THROW = {
+  grabMs: 1500,
+  grabRangeX: 48,
+  flightMs: 470,
+  speed: 430,
+  damage: 18,
+  selfDamage: 14,
+  knockback: 230,
+  downMs: 900,
+  score: 120
+};
+
 // Place a character-local rectangle (from the feet origin, facing right) into
 // world space, mirroring it around the feet when the fighter faces left and
 // scaling it with the fighter's depth scale.
