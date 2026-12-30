@@ -8,7 +8,7 @@ const STEP_DURATION = 60 / BPM / 4;
 const STEPS_PER_BAR = 16;
 const BARS = 64;
 const MASTER_LEVEL = 0.5;
-const PAUSED_LEVEL = 0.09;
+const PAUSED_DUCK = 0.35;
 
 const CHORDS = [
   { root: 45, notes: [57, 60, 64, 69] }, // A minor
@@ -39,6 +39,7 @@ let noiseBuffer = null;
 let schedulerId = null;
 let enabled = true;
 let paused = false;
+let musicVolume = 0.8;
 let nextNoteTime = 0;
 let currentBar = 0;
 let currentStep = 0;
@@ -94,7 +95,8 @@ function ensureContext() {
 
 function updateGain() {
   if (!ctx || !master) return;
-  const target = enabled ? (paused ? PAUSED_LEVEL : MASTER_LEVEL) : 0.0001;
+  const active = MASTER_LEVEL * musicVolume;
+  const target = enabled ? (paused ? active * PAUSED_DUCK : active) : 0.0001;
   master.gain.setTargetAtTime(target, ctx.currentTime, 0.05);
 }
 
@@ -385,11 +387,22 @@ export function primeMusic() {
   if (c.state === 'suspended') c.resume().catch(() => {});
 }
 
+/// The shared game audio context, used by music and sfx.
+export function getAudioContext() {
+  const c = ensureContext();
+  if (!c) return null;
+  if (c.state === 'suspended') c.resume().catch(() => {});
+  return c;
+}
+
 export function startMusic() {
   const c = ensureContext();
   if (!c) return false;
-  enabled = true;
   if (c.state === 'suspended') c.resume().catch(() => {});
+  if (!enabled) {
+    updateGain();
+    return true;
+  }
   if (schedulerId === null) {
     nextNoteTime = c.currentTime + 0.08;
     schedulerId = setInterval(scheduleTick, 25);
@@ -425,6 +438,34 @@ export function musicEnabled() {
   return enabled;
 }
 
+export function getMusicVolume() {
+  return musicVolume;
+}
+
+export function setMusicVolume(value) {
+  const n = Number(value);
+  musicVolume = Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : 0;
+  updateGain();
+  return musicVolume;
+}
+
+/// Restore saved volume/mute settings without creating an audio context or
+/// starting playback (used when a saved project loads at boot).
+export function applyMusicSettings(settings = {}) {
+  if (settings && settings.volume !== undefined) {
+    setMusicVolume(settings.volume);
+  }
+  if (settings && settings.enabled !== undefined) {
+    enabled = Boolean(settings.enabled);
+    if (!enabled && schedulerId !== null) {
+      clearInterval(schedulerId);
+      schedulerId = null;
+    }
+    updateGain();
+  }
+  return { volume: musicVolume, enabled };
+}
+
 /// Small diagnostic snapshot used while checking audio in the browser.
 export function musicStatus() {
   return {
@@ -432,6 +473,7 @@ export function musicStatus() {
     state: ctx ? ctx.state : null,
     enabled,
     paused,
+    volume: musicVolume,
     scheduling: schedulerId !== null,
     bar: currentBar,
     step: currentStep

@@ -5,7 +5,16 @@
 import { registerIcons } from '../icons.js';
 import { computeControlLayout, computeLayout, HAS_TOUCH } from '../layout.js';
 import { readGamepad } from '../gamepad.js';
-import { toggleMusic, musicEnabled, setMusicPaused } from '../audio/music.js';
+import {
+  toggleMusic,
+  musicEnabled,
+  setMusicPaused,
+  getMusicVolume,
+  setMusicVolume,
+  setMusicEnabled
+} from '../audio/music.js';
+import { playSfx, getSfxVolume, setSfxVolume } from '../audio/sfx.js';
+import { saveProject, getHighScore } from '../project/projectStore.js';
 import { createWeatherFx } from '../stage/weatherFx.js';
 import { stageStore } from '../stage/stageStore.js';
 import { haptic } from '../haptics.js';
@@ -32,8 +41,10 @@ export class HudScene extends Phaser.Scene {
     this.editorButton = null;
     this.propButton = null;
     this.stageButton = null;
+    this.saveButton = null;
     this.musicOn = musicEnabled();
-    this.musicButtonText = null;
+    this.musicVolText = null;
+    this.sfxVolText = null;
     this.joyPointerId = null;
     this.root = null;
     this.overlay = null;
@@ -66,7 +77,7 @@ export class HudScene extends Phaser.Scene {
     this.brawl.events.on('hud', this.refreshHud, this);
     this.brawl.events.on('state', this.refreshOverlay, this);
 
-    this.input.keyboard.addCapture([13, 27, 66, 67, 77, 80, 82, 84]);
+    this.input.keyboard.addCapture([13, 27, 66, 67, 71, 77, 80, 82, 84]);
     this.input.keyboard.on('keydown-ENTER', this.onConfirmKey, this);
     this.input.keyboard.on('keydown-SPACE', this.onConfirmKey, this);
     this.input.keyboard.on('keydown-R', this.onRestartKey, this);
@@ -75,6 +86,7 @@ export class HudScene extends Phaser.Scene {
     this.input.keyboard.on('keydown-C', this.onEditorKey, this);
     this.input.keyboard.on('keydown-B', this.onPropEditorKey, this);
     this.input.keyboard.on('keydown-T', this.onStageEditorKey, this);
+    this.input.keyboard.on('keydown-G', this.onProjectKey, this);
     this.input.keyboard.on('keydown-M', this.onMusicKey, this);
 
     this.input.on('pointermove', this.onPointerMove, this);
@@ -98,6 +110,7 @@ export class HudScene extends Phaser.Scene {
     this.input.keyboard.off('keydown-C', this.onEditorKey, this);
     this.input.keyboard.off('keydown-B', this.onPropEditorKey, this);
     this.input.keyboard.off('keydown-T', this.onStageEditorKey, this);
+    this.input.keyboard.off('keydown-G', this.onProjectKey, this);
     this.input.keyboard.off('keydown-M', this.onMusicKey, this);
     this.input.off('pointermove', this.onPointerMove, this);
     this.input.off('pointerup', this.onPointerUp, this);
@@ -256,6 +269,14 @@ export class HudScene extends Phaser.Scene {
       strokeThickness: 3
     }).setOrigin(1, 0);
 
+    this.hiText = this.makeText(width - 56, 46, 'HI 000000', {
+      fontStyle: 'bold',
+      fontSize: '11px',
+      color: '#fbbf24',
+      stroke: '#05070d',
+      strokeThickness: 3
+    }).setOrigin(1, 0);
+
     const pauseR = 19;
     const pauseBase = this.add
       .circle(width - 28, 32, pauseR, 0x1f2937, 1)
@@ -274,7 +295,7 @@ export class HudScene extends Phaser.Scene {
       .setDisplaySize(20, 20)
       .setTint(0xfef3c7);
 
-    this.root.add([this.scoreText, this.enemyText, pauseBase, pauseIcon]);
+    this.root.add([this.scoreText, this.enemyText, this.hiText, pauseBase, pauseIcon]);
   }
 
   buildKeyLegend() {
@@ -282,7 +303,7 @@ export class HudScene extends Phaser.Scene {
     const legend = this.makeText(
       width / 2,
       height - 8,
-      'A/D or \u2190/\u2192 Move  \u00b7  W/S or \u2191/\u2193 Move up/down  \u00b7  Space Jump  \u00b7  J Punch  \u00b7  K Kick  \u00b7  L Flying Kick  \u00b7  E Special  \u00b7  P Pause  \u00b7  M Music\nGamepad: Stick/D-pad Move  \u00b7  A Jump  \u00b7  X Punch  \u00b7  B Kick  \u00b7  Y Flying Kick  \u00b7  LB/RB Special  \u00b7  Start Pause',
+      'A/D or \u2190/\u2192 Move  \u00b7  W/S or \u2191/\u2193 Move up/down  \u00b7  Space Jump  \u00b7  J Punch  \u00b7  K Kick  \u00b7  L Flying Kick  \u00b7  E Special  \u00b7  P Pause  \u00b7  M Music  \u00b7  G Save/Share\nGamepad: Stick/D-pad Move  \u00b7  A Jump  \u00b7  X Punch  \u00b7  B Kick  \u00b7  Y Flying Kick  \u00b7  LB/RB Special  \u00b7  Start Pause',
       {
         fontSize: '11px',
         color: '#e5e7eb',
@@ -460,11 +481,13 @@ export class HudScene extends Phaser.Scene {
   onConfirmKey() {
     if (!this.brawl) return;
     if (this.brawl.phase !== 'playing') {
+      playSfx('click');
       this.releaseJoystick();
       this.brawl.requestStart();
       return;
     }
     if (this.brawl.paused) {
+      playSfx('click');
       this.releaseJoystick();
       this.brawl.setPaused(false);
     }
@@ -473,11 +496,13 @@ export class HudScene extends Phaser.Scene {
   onRestartKey() {
     if (!this.brawl) return;
     if (this.brawl.phase === 'won' || this.brawl.phase === 'lost' || this.brawl.phase === 'title') {
+      playSfx('click');
       this.releaseJoystick();
       this.brawl.requestStart();
       return;
     }
     if (this.brawl.paused) {
+      playSfx('click');
       this.releaseJoystick();
       this.brawl.setPaused(false);
       this.brawl.startRun();
@@ -491,6 +516,7 @@ export class HudScene extends Phaser.Scene {
 
   togglePause() {
     if (!this.brawl || this.brawl.phase !== 'playing') return;
+    playSfx('click');
     haptic('tick');
     this.brawl.setPaused(!this.brawl.paused);
   }
@@ -525,8 +551,16 @@ export class HudScene extends Phaser.Scene {
     }
   }
 
+  onProjectKey() {
+    if (!this.brawl) return;
+    if (this.brawl.phase !== 'playing' && !this.brawl.paused) {
+      this.openProject();
+    }
+  }
+
   openEditor() {
     if (!this.brawl || this.brawl.phase === 'playing' || this.brawl.paused) return;
+    playSfx('click');
     this.releaseJoystick();
     setMusicPaused(true);
     haptic('tick');
@@ -536,6 +570,7 @@ export class HudScene extends Phaser.Scene {
 
   openPropEditor() {
     if (!this.brawl || this.brawl.phase === 'playing' || this.brawl.paused) return;
+    playSfx('click');
     this.releaseJoystick();
     setMusicPaused(true);
     haptic('tick');
@@ -545,11 +580,22 @@ export class HudScene extends Phaser.Scene {
 
   openStageEditor() {
     if (!this.brawl || this.brawl.phase === 'playing' || this.brawl.paused) return;
+    playSfx('click');
     this.releaseJoystick();
     setMusicPaused(true);
     haptic('tick');
     this.scene.stop('Brawl');
     this.scene.start('StageEditor');
+  }
+
+  openProject() {
+    if (!this.brawl || this.brawl.phase === 'playing' || this.brawl.paused) return;
+    playSfx('click');
+    this.releaseJoystick();
+    setMusicPaused(true);
+    haptic('tick');
+    this.scene.stop('Brawl');
+    this.scene.start('Project');
   }
 
   onMusicKey() {
@@ -560,10 +606,44 @@ export class HudScene extends Phaser.Scene {
     const on = toggleMusic();
     this.musicOn = on;
     haptic('tick');
-    if (this.musicButtonText) {
-      this.musicButtonText.setText(on ? 'MUSIC: ON' : 'MUSIC: OFF');
-    }
+    playSfx('click');
+    saveProject();
+    this.refreshVolumeLabels();
     return on;
+  }
+
+  adjustVolume(kind, delta) {
+    if (kind === 'music') {
+      const next = Phaser.Math.Clamp(
+        Math.round((getMusicVolume() + delta) * 10) / 10,
+        0,
+        1
+      );
+      if (!musicEnabled() && next > 0) setMusicEnabled(true);
+      setMusicVolume(next);
+      this.musicOn = musicEnabled();
+    } else {
+      const next = Phaser.Math.Clamp(
+        Math.round((getSfxVolume() + delta) * 10) / 10,
+        0,
+        1
+      );
+      setSfxVolume(next);
+    }
+    haptic('tick');
+    playSfx('click');
+    saveProject();
+    this.refreshVolumeLabels();
+  }
+
+  refreshVolumeLabels() {
+    if (this.musicVolText) {
+      const pct = Math.round(getMusicVolume() * 100);
+      this.musicVolText.setText(musicEnabled() ? `MUSIC ${pct}%` : 'MUSIC MUTED');
+    }
+    if (this.sfxVolText) {
+      this.sfxVolText.setText(`SFX ${Math.round(getSfxVolume() * 100)}%`);
+    }
   }
 
   refreshHud() {
@@ -579,6 +659,8 @@ export class HudScene extends Phaser.Scene {
 
     this.scoreText.setText(`SCORE ${String(b.score).padStart(6, '0')}`);
     this.enemyText.setText(`ENEMIES ${b.enemiesLeft()}`);
+    const best = Math.max(getHighScore(), b.score);
+    this.hiText.setText(`HI ${String(best).padStart(6, '0')}`);
 
     this.pips.forEach((icon, i) => {
       const on = i < p.specials;
@@ -625,7 +707,18 @@ export class HudScene extends Phaser.Scene {
       this.openStageEditor();
       return;
     }
+    if (
+      !this.brawl.paused &&
+      this.brawl.phase !== 'playing' &&
+      this.saveButton &&
+      pointer &&
+      this.pointInRect(pointer, this.saveButton)
+    ) {
+      this.openProject();
+      return;
+    }
     this.releaseJoystick();
+    playSfx('click');
     if (this.brawl.paused) {
       this.brawl.setPaused(false);
     } else if (this.brawl.phase !== 'playing') {
@@ -660,6 +753,7 @@ export class HudScene extends Phaser.Scene {
     rect.on('pointerout', () => rect.setFillStyle(fill, 1));
     rect.on('pointerdown', (pointer, lx, ly, event) => {
       if (event && event.stopPropagation) event.stopPropagation();
+      playSfx('click');
       onClick();
     });
     const text = this.makeText(cx, cy, label, {
@@ -686,7 +780,9 @@ export class HudScene extends Phaser.Scene {
     this.editorButton = null;
     this.propButton = null;
     this.stageButton = null;
-    this.musicButtonText = null;
+    this.saveButton = null;
+    this.musicVolText = null;
+    this.sfxVolText = null;
 
     let overlayVisible = false;
     if (this.brawl.paused) {
@@ -705,14 +801,15 @@ export class HudScene extends Phaser.Scene {
   buildEditorButtons(y, h) {
     const { width } = this.layout;
     const rowW = Math.min(width - 24, 620);
-    const gap = 8;
-    const btnW = Math.floor((rowW - gap * 2) / 3);
+    const gap = 6;
+    const btnW = Math.floor((rowW - gap * 3) / 4);
     const leftX = Math.round(width / 2 - rowW / 2);
-    const fontSize = btnW < 100 ? 9 : btnW < 150 ? 10 : 13;
+    const fontSize = btnW < 84 ? 8 : btnW < 110 ? 9 : btnW < 150 ? 10 : 13;
     const defs = [
       { label: HAS_TOUCH ? 'CHAR EDITOR' : 'CHAR EDITOR (C)', slot: 'editorButton' },
       { label: HAS_TOUCH ? 'PROP EDITOR' : 'PROP EDITOR (B)', slot: 'propButton' },
-      { label: HAS_TOUCH ? 'STAGE EDITOR' : 'STAGE EDITOR (T)', slot: 'stageButton' }
+      { label: HAS_TOUCH ? 'STAGE EDITOR' : 'STAGE EDITOR (T)', slot: 'stageButton' },
+      { label: HAS_TOUCH ? 'SAVE / SHARE' : 'SAVE / SHARE (G)', slot: 'saveButton' }
     ];
 
     for (let i = 0; i < defs.length; i++) {
@@ -752,9 +849,11 @@ export class HudScene extends Phaser.Scene {
       ? 'Joystick \u2192 move in any direction  \u00b7  Hand \u2192 punch  \u00b7  Boots \u2192 kick\nUp arrow \u2192 jump  \u00b7  Diagonal arrow \u2192 flying kick\nFlame \u2192 special (3 per run). Clear all 5 punks to win.'
       : 'A / D or \u2190 / \u2192  move  \u00b7  W / S or \u2191 / \u2193  move up & down\nSpace  jump  \u00b7  J  punch  \u00b7  K  kick  \u00b7  L  flying kick  \u00b7  E  special\nP  pause  \u00b7  M  music. Clear all 5 punks to win. You have 3 specials.\nGamepad: stick/D-pad move \u00b7 A jump \u00b7 X punch \u00b7 B kick \u00b7 Y flying kick \u00b7 LB/RB special \u00b7 Start pause';
     const hintH = (HAS_TOUCH ? 3 : 4) * hintSize * 1.55 + 16;
+    const hiH = 22;
     const promptH = 44;
     const editorH = 40;
-    const total = titleH + 8 + subH + 18 + hintH + 20 + promptH + 10 + editorH;
+    const total =
+      titleH + 8 + subH + 6 + hiH + 10 + hintH + 20 + promptH + 10 + editorH;
     const top = Math.max(8, height / 2 - total / 2);
 
     const title = this.makeText(width / 2, top + titleH / 2, 'STREET BRAWL', {
@@ -779,9 +878,22 @@ export class HudScene extends Phaser.Scene {
       }
     ).setOrigin(0.5);
 
+    const hiScore = this.makeText(
+      width / 2,
+      top + titleH + 8 + subH + 6 + hiH / 2,
+      `HI SCORE ${String(getHighScore()).padStart(6, '0')}`,
+      {
+        fontStyle: 'bold',
+        fontSize: '13px',
+        color: '#fde047',
+        stroke: '#05070d',
+        strokeThickness: 3
+      }
+    ).setOrigin(0.5);
+
     const hint = this.makeText(
       width / 2,
-      top + titleH + 8 + subH + 18 + hintH / 2,
+      top + titleH + 8 + subH + 6 + hiH + 10 + hintH / 2,
       hintText,
       {
         fontSize: `${hintSize}px`,
@@ -794,7 +906,8 @@ export class HudScene extends Phaser.Scene {
       }
     ).setOrigin(0.5);
 
-    const promptY = top + titleH + 8 + subH + 18 + hintH + 20 + promptH / 2;
+    const promptY =
+      top + titleH + 8 + subH + 6 + hiH + 10 + hintH + 20 + promptH / 2;
     const prompt = this.makeText(
       width / 2,
       promptY,
@@ -809,7 +922,7 @@ export class HudScene extends Phaser.Scene {
     ).setOrigin(0.5);
 
     this.buildEditorButtons(top + total - editorH, editorH);
-    this.overlay.add([title, sub, hint, prompt]);
+    this.overlay.add([title, sub, hiScore, hint, prompt]);
     this.tweens.add({
       targets: prompt,
       alpha: 0.58,
@@ -833,7 +946,7 @@ export class HudScene extends Phaser.Scene {
     );
     const titleH = titleSize * 1.12;
     const subH = 18;
-    const scoreBlockH = 70;
+    const scoreBlockH = 92;
     const promptH = 44;
     const editorH = 40;
     const total =
@@ -888,6 +1001,23 @@ export class HudScene extends Phaser.Scene {
       }
     ).setOrigin(0.5);
 
+    const highScore = Math.max(this.brawl.highScore || 0, getHighScore());
+    const newBest = Boolean(this.brawl.newHighScore);
+    const hiText = this.makeText(
+      width / 2,
+      scoreLabelY + 76,
+      newBest
+        ? `NEW BEST!  HI ${String(highScore).padStart(6, '0')}`
+        : `HI ${String(highScore).padStart(6, '0')}`,
+      {
+        fontStyle: 'bold',
+        fontSize: newBest ? '14px' : '13px',
+        color: newBest ? '#86efac' : '#fbbf24',
+        stroke: '#05070d',
+        strokeThickness: 3
+      }
+    ).setOrigin(0.5);
+
     const promptText = HAS_TOUCH
       ? won
         ? 'TAP TO PLAY AGAIN'
@@ -911,7 +1041,7 @@ export class HudScene extends Phaser.Scene {
     ).setOrigin(0.5);
 
     this.buildEditorButtons(top + total - editorH, editorH);
-    this.overlay.add([title, sub, scoreLabel, scoreValue, prompt]);
+    this.overlay.add([title, sub, scoreLabel, scoreValue, hiText, prompt]);
     this.tweens.add({
       targets: prompt,
       alpha: 0.58,
@@ -922,6 +1052,53 @@ export class HudScene extends Phaser.Scene {
     });
   }
 
+  buildVolumeRow(cy, h, rowW, kind) {
+    const { width } = this.layout;
+    const cx = width / 2;
+    const left = cx - rowW / 2;
+    const right = cx + rowW / 2;
+    const box = Math.max(34, h);
+    const step = (x, label, delta) => {
+      const rect = this.add
+        .rectangle(x + box / 2, cy, box, h, 0x1f2937, 1)
+        .setStrokeStyle(2, 0xf2c14e, 0.9);
+      rect.setInteractive(
+        new Phaser.Geom.Rectangle(0, 0, box, h),
+        Phaser.Geom.Rectangle.Contains
+      );
+      rect.on('pointerdown', (pointer, lx, ly, event) => {
+        if (event && event.stopPropagation) event.stopPropagation();
+        this.adjustVolume(kind, delta);
+      });
+      const t = this.makeText(x + box / 2, cy, label, {
+        fontStyle: 'bold',
+        fontSize: '20px',
+        color: '#fde68a',
+        stroke: '#05070d',
+        strokeThickness: 3
+      }).setOrigin(0.5);
+      this.overlay.add([rect, t]);
+    };
+    step(left, '-', -0.1);
+    step(right - box, '+', 0.1);
+    const text = this.makeText(
+      cx,
+      cy,
+      kind === 'music' ? 'MUSIC' : 'SFX',
+      {
+        fontStyle: 'bold',
+        fontSize: '15px',
+        color: kind === 'music' ? '#fde68a' : '#fdba74',
+        stroke: '#05070d',
+        strokeThickness: 3
+      }
+    ).setOrigin(0.5);
+    this.overlay.add(text);
+    if (kind === 'music') this.musicVolText = text;
+    else this.sfxVolText = text;
+    this.refreshVolumeLabels();
+  }
+
   buildPauseOverlay() {
     const { width, height } = this.layout;
     this.overlay.add(
@@ -930,13 +1107,13 @@ export class HudScene extends Phaser.Scene {
 
     const titleH = 56;
     const hintH = 20;
-    const resumeH = 54;
-    const musicH = 46;
-    const restartH = 48;
+    const resumeH = 48;
+    const volH = 40;
+    const restartH = 46;
     const total =
-      titleH + 10 + hintH + 24 + resumeH + 12 + musicH + 12 + restartH;
-    const top = Math.max(10, height / 2 - total / 2);
-    const btnW = Math.min(280, width - 72);
+      titleH + 8 + hintH + 18 + resumeH + 10 + volH + 8 + volH + 10 + restartH;
+    const top = Math.max(8, height / 2 - total / 2);
+    const btnW = Math.min(280, width - 56);
 
     const title = this.makeText(width / 2, top + titleH / 2, 'PAUSED', {
       fontStyle: 'bold italic',
@@ -949,7 +1126,7 @@ export class HudScene extends Phaser.Scene {
 
     const hint = this.makeText(
       width / 2,
-      top + titleH + 10 + hintH / 2,
+      top + titleH + 8 + hintH / 2,
       HAS_TOUCH ? 'Take a breather. Tap RESUME to get back in.' : 'P or Esc to resume.',
       {
         fontSize: '13px',
@@ -961,7 +1138,7 @@ export class HudScene extends Phaser.Scene {
 
     this.overlay.add([title, hint]);
 
-    const resumeY = top + titleH + 10 + hintH + 24 + resumeH / 2;
+    const resumeY = top + titleH + 8 + hintH + 18 + resumeH / 2;
     this.addOverlayButton(
       'RESUME',
       width / 2,
@@ -977,22 +1154,13 @@ export class HudScene extends Phaser.Scene {
       }
     );
 
-    const musicY = resumeY + resumeH / 2 + 12 + musicH / 2;
-    this.musicButtonText = this.addOverlayButton(
-      this.musicOn ? 'MUSIC: ON' : 'MUSIC: OFF',
-      width / 2,
-      musicY,
-      btnW,
-      musicH,
-      0x1f2937,
-      0xf2c14e,
-      '#fde68a',
-      () => {
-        this.toggleMusicSetting();
-      }
-    );
+    const musicY = resumeY + resumeH / 2 + 10 + volH / 2;
+    this.buildVolumeRow(musicY, volH, btnW, 'music');
 
-    const restartY = musicY + musicH / 2 + 12 + restartH / 2;
+    const sfxY = musicY + volH / 2 + 8 + volH / 2;
+    this.buildVolumeRow(sfxY, volH, btnW, 'sfx');
+
+    const restartY = sfxY + volH / 2 + 10 + restartH / 2;
     this.addOverlayButton(
       'RESTART RUN',
       width / 2,

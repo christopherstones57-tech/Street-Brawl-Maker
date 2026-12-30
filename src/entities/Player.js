@@ -11,6 +11,7 @@ import {
   attackBox
 } from '../combat.js';
 import { PLAYER_FRAMES } from '../art/characterArt.js';
+import { playSfx } from '../audio/sfx.js';
 import { haptic } from '../haptics.js';
 import { Fighter } from './Fighter.js';
 
@@ -216,6 +217,7 @@ export class Player extends Fighter {
     this.setVelocityX(axis * PHYSICS.playerSpeed * 0.85);
     this.setVelocityY(PHYSICS.jumpVelocity);
     this.playFrame(PLAYER_FRAMES.jump[0]);
+    playSfx('jump');
     haptic('tick');
   }
 
@@ -226,6 +228,7 @@ export class Player extends Fighter {
     this.hitSet.clear();
     this.setVelocityX(this.facing * def.lunge * 3);
     this.playFrame(PLAYER_FRAMES[def.anim][0]);
+    playSfx(kind);
   }
 
   updateGroundAttack() {
@@ -259,6 +262,7 @@ export class Player extends Fighter {
     this.setVelocityX(this.facing * PHYSICS.flySpeed);
     this.setVelocityY(PHYSICS.flyJump);
     this.playFrame(PLAYER_FRAMES.flyingKick[0]);
+    playSfx('flyingKick');
     haptic('tick');
   }
 
@@ -271,6 +275,7 @@ export class Player extends Fighter {
     this.setVelocityX(0);
     this.invulnUntil = this.scene.time.now + def.duration + 250;
     this.playFrame(PLAYER_FRAMES.special[0]);
+    playSfx('special');
     haptic('charge');
     if (this.scene.onPlayerSpecial) this.scene.onPlayerSpecial(this);
   }

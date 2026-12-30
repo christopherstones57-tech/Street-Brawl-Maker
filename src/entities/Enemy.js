@@ -12,6 +12,7 @@ import {
   attackBox
 } from '../combat.js';
 import { ENEMY_FRAMES } from '../art/characterArt.js';
+import { playSfx } from '../audio/sfx.js';
 import { Fighter } from './Fighter.js';
 
 const PLAYER_ATTACK_STATES = new Set([
@@ -46,6 +47,7 @@ export class Enemy extends Fighter {
     this.nextDodgeAt = 0;
     this.avoidLaneDir = 0;
     this.avoidObstacle = null;
+    this.entered = false;
   }
 
   recentlyHit(time) {
@@ -121,6 +123,7 @@ export class Enemy extends Fighter {
     this.setVelocityX(0);
     if (player) this.setFacing(player.x >= this.x ? 1 : -1);
     this.playFrame(ENEMY_FRAMES.windup[0]);
+    playSfx('punch');
     if (this.scene.onEnemyWindup) this.scene.onEnemyWindup(this);
   }
 

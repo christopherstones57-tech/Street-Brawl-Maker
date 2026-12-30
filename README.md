@@ -1,6 +1,6 @@
 # Street Brawl Maker
 
-Version 0.4.0
+Version 0.5.0
 
 A 2D side-scrolling beat 'em up with built-in character, prop and stage editors plus dynamic weather. Play as Rex against waves of street punks, draw and recolour the fighters, edit the roadside buildings and street furniture, import PNG sprite sheets as new props or characters, or build your own scrolling stage with parallax layers, placed props, solid obstacles, enemy waves and weather, then playtest it straight away.
 
@@ -11,9 +11,9 @@ Everything runs client-side with no build step: plain HTML, CSS, ES modules and 
 - **Playable street brawl** — a Final Fight-style street stage with one built-in fighter (Rex) and one built-in enemy type (the street punks). Move left and right and up and down across the street lane, jump, punch, kick, flying kick and fire three limited special moves; clear all five punks to win or get knocked out and retry.
 - **Hitboxes and hurtboxes** — attacks connect through editable hitbox and hurtbox rectangles; hits reduce health, cause knockback and can KO. The HUD shows health, special stocks, score and enemies remaining.
 - **Depth movement and scaling** — up/down movement shifts fighters between the houses and the viewer. Characters stay facing sideways while walking in depth, scale up slightly toward the viewer and down toward the houses, and sort by depth. Hits only land when fighters share a similar lane.
-- **Enemy AI** — punks chase and line up in depth, take turns attacking, step away from nearby swings, and back off for a moment after repeated hits so they cannot be stun-locked. Live enemies are kept inside the visible street and walkable lane, so they never vanish off-screen with only a shadow left behind.
-- **Controls** — on a touch screen, use the on-screen joystick (all four directions) and symbol buttons. On a keyboard: A/D or left/right to move, W/S or up/down to move across the lane, Space to jump, J to punch, K to kick, L for a flying kick, E for the special, P or Esc to pause, M to toggle music. On a gamepad (including Windows controllers): left stick or D-pad to move in all directions, A to jump, X to punch, B to kick, Y for a flying kick, LB/RB or triggers for the special and Start to start, pause or resume.
-- **Happy hardcore soundtrack** — a long looping 64-bar procedural happy hardcore tune at 172 BPM (four-on-the-floor kick, claps, offbeat hats, donk bass, rave stabs, arps and a euphoric lead) played through the Web Audio API, so it needs no audio files. It ducks while paused and can be toggled with M or the Music button in the pause menu.
+- **Enemy AI** — punks walk in from the left or right edges of the screen when a wave triggers, then chase and line up in depth, take turns attacking, step away from nearby swings, and back off for a moment after repeated hits so they cannot be stun-locked. Live enemies are kept inside the visible street and walkable lane, so they never vanish off-screen with only a shadow left behind.
+- **Controls** — on a touch screen, use the on-screen joystick (all four directions) and symbol buttons. On a keyboard: A/D or left/right to move, W/S or up/down to move across the lane, Space to jump, J to punch, K to kick, L for a flying kick, E for the special, P or Esc to pause, M to toggle music, G for the Save / Share screen. On a gamepad (including Windows controllers): left stick or D-pad to move in all directions, A to jump, X to punch, B to kick, Y for a flying kick, LB/RB or triggers for the special and Start to start, pause or resume.
+- **Happy hardcore soundtrack and sound effects** — a long looping 64-bar procedural happy hardcore tune at 172 BPM (four-on-the-floor kick, claps, offbeat hats, donk bass, rave stabs, arps and a euphoric lead) played through the Web Audio API, so it needs no audio files. Combat and menus have distinct synthesised sound effects for punch, kick, flying kick, jump, hit, KO, special move and menu clicks, triggered from the matching events. The pause menu provides separate Music and SFX volume controls (0–100% in 10% steps); music ducks while paused and can be muted with M.
 - **Character animation editor** — open **Char Editor** from the title screen or the end screen (or press C). Both built-in characters are fully editable.
 - **Indexed sheets** — each character uses a 256×512 sheet arranged as a 4×4 grid of 64×128 cells, with ten animation frames: Idle A/B, Step A/B, Jump, Punch, Kick, Flying Kick, Special and Hurt.
 - **Pixel canvas** — paint, erase, flood fill and pick colours with 1px, 2px or 4px brushes. The canvas automatically zooms to fit portrait phones, tablets and desktop windows.
@@ -26,8 +26,11 @@ Everything runs client-side with no build step: plain HTML, CSS, ES modules and 
 - **Stage builder** — open **Stage Editor** from the title or end screen (or press T). The viewport previews the whole scrolling street with a draggable overview strip for panning. Add and arrange background layers (sky, clouds, skyline), each with its own parallax speed, depth value and layer controls; place any prop from the library along the street, drag it to position it, scale it, set its depth, toggle it into a solid obstacle, or delete it; drop enemy wave markers with adjustable enemy counts; and move the player start point. **Playtest** launches the brawl immediately with the current stage.
 - **Parallax layers and depth sorting** — background layers scroll at their own parallax speeds and draw in depth order, with drifting parallax clouds and a skyline backdrop above the street. Placed props and solid obstacles are drawn by depth, and solid obstacles block both the player and enemies (enemies steer around them).
 - **Dynamic weather** — choose Clear, Rain, Storm, Snow or Fog for the stage. Weather appears in the game as wind-slanted rain, drifting snowflakes, rolling fog banks, stronger storm wind and periodic lightning flashes and bolts, with matching sky tint and cloud speed. The stage editor previews the same weather.
-- **Wave-based stage flow** — enemy waves wait along the street and trigger as the player approaches their markers; clearing every wave wins the run, losing all health loses it, and waves are placed and counted in the stage editor.
-- **Edits carry into play** — returning from an editor relaunches the brawl with the edited frames, palettes, shapes, props and stage. Edits and imported art stay in the project for the current session; persistent saving and project sharing are planned for a later milestone.
+- **Wave-based stage flow** — enemy waves wait along the street and trigger as the player approaches their markers; clearing every wave wins the run, losing all health loses it, and waves are placed and counted in the stage editor. A finished run reports the final score, a new-best badge when the local high score is beaten, and the high score is shown on the HUD, title screen and end screen.
+- **Play mode and high score** — the title and end screens open a **Save / Share** screen (or press G) with **Play**, which launches the edited fighters, enemies, stage, weather, music and SFX as a complete beat 'em up with the win/lose flow and restart, and shows the local high score and project contents.
+- **Saved project on this device** — all characters, imported props, edited built-in art, the stage, music/SFX volume and mute settings, and the high score are saved automatically in local storage (on editor exit, volume changes, a new high score, and when the app is hidden), and load again when the game starts.
+- **Export and import project files** — the Save / Share screen exports the whole project as `street-brawl-maker-project.json` to back it up or share it, and imports a project file back (with validation and clear errors), restoring characters, props, stage and settings.
+- **Edits carry into play** — returning from an editor relaunches the brawl with the edited frames, palettes, shapes, props and stage, and the saved project reloads with your edits intact.
 
 ## Project layout
 
@@ -39,6 +42,8 @@ src/main.js                    Phaser game configuration and scene list
 src/combat.js                  Combat timing, damage and character-shape hit testing
 src/gamepad.js                 Gamepad API polling for desktop controllers
 src/audio/music.js             Procedural happy hardcore soundtrack (Web Audio API)
+src/audio/sfx.js               Synthesised combat and menu sound effects
+src/project/projectStore.js    Device save/load, project file export/import, high score
 src/characters/characterStore.js     Editable sheets, palettes, shapes and frame mapping
 src/characters/characterRenderer.js  Indexed sheet rendering and runtime frame textures
 src/props/propStore.js         Editable prop library and imported props
@@ -57,6 +62,7 @@ src/scenes/HudScene.js         HUD, touch controls, title/end/pause overlays
 src/scenes/EditorScene.js      Character animation editor
 src/scenes/PropEditorScene.js  Prop editor and PNG import dialog
 src/scenes/StageEditorScene.js Stage builder with layer, prop, wave and weather tools
+src/scenes/ProjectScene.js     Play, save, export and import project screen
 src/layout.js                  Responsive playfield and touch-band layout
 scripts/check-syntax.mjs       Module syntax check used by CI
 desktop/                       Tauri Windows wrapper (src-tauri: Rust shell and config)
@@ -68,6 +74,6 @@ assets/icon.png                App icon
 ## Builds
 
 - **Browser / HTML5:** zip `index.html`, `game.json`, `src/`, `styles/`, `vendor/` and `assets/` (with `index.html` at the root) and upload as an HTML5 build.
-- **Windows `.exe`:** a small Tauri (WebView2) wrapper in `desktop/`. GitHub Actions builds a standalone `Street-Brawl-Maker-Windows.exe` and publishes it alongside `Street-Brawl-Maker-HTML5.zip` on the `dist` branch and to the GitHub release for version `0.4.0`.
+- **Windows `.exe`:** a small Tauri (WebView2) wrapper in `desktop/`. GitHub Actions builds a standalone `Street-Brawl-Maker-Windows.exe` and publishes it alongside `Street-Brawl-Maker-HTML5.zip` on the `dist` branch and to the GitHub release for version `0.5.0`.
 
 To build the Windows exe locally, copy `index.html`, `game.json`, `src/`, `styles/`, `vendor/` and `assets/` into `desktop/app/`, run `npx tauri icon ../assets/icon.png` from `desktop/`, then `npm install` and `npm run build`; the exe lands in `desktop/src-tauri/target/release/`.

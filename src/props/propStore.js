@@ -22,7 +22,8 @@ function makeProp(data) {
   const palette = new Array(PALETTE_SIZE).fill(null);
   if (data.palette) {
     for (let i = 1; i < PALETTE_SIZE; i++) {
-      palette[i] = data.palette[i] || null;
+      const c = data.palette[i];
+      palette[i] = typeof c === 'string' && c ? c : null;
     }
   }
   return {
@@ -60,6 +61,63 @@ export const propStore = {
 
   count() {
     return props.size;
+  },
+
+  /// Replace the stored prop library with saved entries (pixels and palette
+  /// already decoded), keeping any built-in prop the list does not include.
+  /// Returns false when nothing usable was supplied, leaving the store as is.
+  restore(list) {
+    if (!Array.isArray(list)) return false;
+    const next = new Map();
+    for (const entry of list) {
+      if (!entry || typeof entry !== 'object') continue;
+      const id = typeof entry.id === 'string' ? entry.id.trim() : '';
+      if (!id || id.length > 60 || next.has(id)) continue;
+      const width = Math.round(Number(entry.width));
+      const height = Math.round(Number(entry.height));
+      if (
+        !Number.isFinite(width) ||
+        !Number.isFinite(height) ||
+        width < 1 ||
+        height < 1 ||
+        width > PROP_MAX_SIZE ||
+        height > PROP_MAX_SIZE
+      ) {
+        continue;
+      }
+      const pixels = entry.pixels;
+      if (!pixels || pixels.length !== width * height) continue;
+      const name =
+        typeof entry.name === 'string' && entry.name.trim()
+          ? entry.name.trim().slice(0, 40)
+          : id.toUpperCase();
+      next.set(
+        id,
+        makeProp({
+          id,
+          name,
+          width,
+          height,
+          pixels,
+          palette: entry.palette,
+          builtin: Boolean(entry.builtin)
+        })
+      );
+    }
+    if (next.size === 0) return false;
+    for (const [id, prop] of props) {
+      if (prop.builtin && !next.has(id)) next.set(id, prop);
+    }
+    let maxCustom = 0;
+    for (const id of next.keys()) {
+      const m = /^prop-custom-(\d+)$/.exec(id);
+      if (m) maxCustom = Math.max(maxCustom, Number(m[1]));
+    }
+    props.clear();
+    for (const [id, prop] of next) props.set(id, prop);
+    customCounter = maxCustom;
+    ready = true;
+    return true;
   },
 
   /// Add an imported prop to the project. Width and height must not exceed

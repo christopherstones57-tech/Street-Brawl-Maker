@@ -19,6 +19,8 @@ import {
   defaultDepthForProp
 } from '../stage/stageStore.js';
 import { WEATHER_ORDER, weatherDef, drawWeather } from '../stage/weatherFx.js';
+import { saveProject } from '../project/projectStore.js';
+import { playSfx } from '../audio/sfx.js';
 import { haptic } from '../haptics.js';
 
 const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
@@ -156,6 +158,7 @@ export class StageEditorScene extends Phaser.Scene {
     this.leaving = true;
     this.stopInteraction();
     haptic('tick');
+    saveProject();
     this.registry.set('stagePlaytest', playtest === true);
     this.scene.start('Brawl');
   }
@@ -249,6 +252,7 @@ export class StageEditorScene extends Phaser.Scene {
     );
     rect.on('pointerdown', (pointer, lx, ly, event) => {
       if (event && event.stopPropagation) event.stopPropagation();
+      playSfx('click');
       onClick();
     });
     const text = this.makeText(
@@ -637,6 +641,7 @@ export class StageEditorScene extends Phaser.Scene {
   }
 
   chooseLibraryProp(id) {
+    playSfx('click');
     this.selectedPropId = id;
     this.selection = null;
     this.tool = 'move';

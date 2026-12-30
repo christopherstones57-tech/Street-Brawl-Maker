@@ -100,24 +100,47 @@ export function findFreePaletteSlot(char) {
   return -1;
 }
 
+function sanitizeRect(r, fallback) {
+  if (!r || typeof r !== 'object') return cloneRect(fallback);
+  const x = Number(r.x);
+  const y = Number(r.y);
+  const w = Number(r.w);
+  const h = Number(r.h);
+  if (![x, y, w, h].every(Number.isFinite) || w <= 0 || h <= 0) {
+    return cloneRect(fallback);
+  }
+  return { x, y, w, h };
+}
+
+function sanitizePalette(src) {
+  const palette = new Array(PALETTE_SIZE).fill(null);
+  if (!src) return palette;
+  for (let i = 1; i < PALETTE_SIZE; i++) {
+    const c = src[i];
+    palette[i] = typeof c === 'string' && c ? c : null;
+  }
+  return palette;
+}
+
 function makeCharacter(id, name, builtin) {
   const pixels = new Uint8Array(SHEET_W * SHEET_H);
   if (builtin && builtin.pixels) {
     pixels.set(builtin.pixels.subarray(0, pixels.length));
   }
 
-  const palette = new Array(PALETTE_SIZE).fill(null);
-  if (builtin && builtin.palette) {
-    for (let i = 1; i < PALETTE_SIZE; i++) {
-      palette[i] = builtin.palette[i] || null;
-    }
-  }
+  const palette = sanitizePalette(builtin && builtin.palette);
 
+  const srcShapes = builtin && builtin.shapes ? builtin.shapes : null;
+  const baseHurtbox = sanitizeRect(
+    srcShapes && srcShapes.baseHurtbox,
+    DEFAULT_HURTBOX
+  );
   const attacks = {};
   for (const key of ATTACK_KEYS) {
+    const src = srcShapes && srcShapes.attacks ? srcShapes.attacks[key] : null;
     attacks[key] = {
-      hitbox: cloneRect(DEFAULT_HITBOXES[key]),
-      hurtbox: cloneRect(DEFAULT_HURTBOX)
+      hitbox: sanitizeRect(src && src.hitbox, DEFAULT_HITBOXES[key]),
+      hurtbox: sanitizeRect(src && src.hurtbox, baseHurtbox)
     };
   }
 
@@ -127,7 +150,7 @@ function makeCharacter(id, name, builtin) {
     pixels,
     palette,
     shapes: {
-      baseHurtbox: cloneRect(DEFAULT_HURTBOX),
+      baseHurtbox,
       attacks
     }
   };
@@ -156,6 +179,56 @@ export const characterStore = {
 
   ids() {
     return [...characters.keys()];
+  },
+
+  /// Replace the stored characters with saved entries (pixels and palette
+  /// already decoded). Built-in characters missing from the list are kept so
+  /// the brawl always has a player and an enemy. Returns false when nothing
+  /// usable was supplied, leaving the store untouched.
+  restore(list) {
+    if (!Array.isArray(list)) return false;
+    const next = new Map();
+    for (const entry of list) {
+      if (!entry || typeof entry !== 'object') continue;
+      const id = typeof entry.id === 'string' ? entry.id.trim() : '';
+      if (!id || id.length > 60 || next.has(id)) continue;
+      const pixels = entry.pixels;
+      if (!pixels || typeof pixels.length !== 'number') continue;
+      const name =
+        typeof entry.name === 'string' && entry.name.trim()
+          ? entry.name.trim().slice(0, 40)
+          : id === 'player'
+            ? 'REX'
+            : id === 'enemy'
+              ? 'PUNK'
+              : id.toUpperCase();
+      next.set(
+        id,
+        makeCharacter(id, name, {
+          pixels: pixels.length >= SHEET_W * SHEET_H ? pixels : null,
+          palette: entry.palette,
+          shapes: entry.shapes
+        })
+      );
+    }
+    if (next.size === 0) return false;
+    for (const fallbackId of ['player', 'enemy']) {
+      if (!next.has(fallbackId) && characters.has(fallbackId)) {
+        next.set(fallbackId, characters.get(fallbackId));
+      }
+    }
+    if (!next.has('player') || !next.has('enemy')) return false;
+
+    let maxCustom = 0;
+    for (const id of next.keys()) {
+      const m = /^char-custom-(\d+)$/.exec(id);
+      if (m) maxCustom = Math.max(maxCustom, Number(m[1]));
+    }
+    characters.clear();
+    for (const [id, char] of next) characters.set(id, char);
+    customCounter = maxCustom;
+    ready = true;
+    return true;
   },
 
   /// Add an imported character sheet to the project. It gets the same 256x512

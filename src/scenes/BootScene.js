@@ -8,6 +8,7 @@ import { buildStageTextures } from '../art/stageArt.js';
 import { characterStore } from '../characters/characterStore.js';
 import { propStore } from '../props/propStore.js';
 import { stageStore } from '../stage/stageStore.js';
+import { loadProject, enableAutoSave } from '../project/projectStore.js';
 
 export class BootScene extends Phaser.Scene {
   constructor() {
@@ -28,6 +29,8 @@ export class BootScene extends Phaser.Scene {
       stageStore.init();
     }
     buildStageTextures(this);
+    loadProject();
+    enableAutoSave();
     this.scene.start('Brawl');
   }
 }

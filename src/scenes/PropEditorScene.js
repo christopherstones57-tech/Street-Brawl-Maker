@@ -14,6 +14,7 @@ import {
 } from '../characters/characterStore.js';
 import { buildBuiltinCharacter } from '../art/characterArt.js';
 import { buildBuiltinProps } from '../art/propArt.js';
+import { saveProject } from '../project/projectStore.js';
 import { propStore } from '../props/propStore.js';
 import { drawPropModel } from '../props/propRenderer.js';
 import {
@@ -21,6 +22,7 @@ import {
   buildPropData,
   cellRect
 } from '../props/imageImport.js';
+import { playSfx } from '../audio/sfx.js';
 import { haptic } from '../haptics.js';
 
 const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
@@ -144,6 +146,7 @@ export class PropEditorScene extends Phaser.Scene {
     this.leaving = true;
     this.stopInteraction();
     haptic('tick');
+    saveProject();
     this.scene.start('Brawl');
   }
 
@@ -213,6 +216,7 @@ export class PropEditorScene extends Phaser.Scene {
     );
     rect.on('pointerdown', (pointer, lx, ly, event) => {
       if (event && event.stopPropagation) event.stopPropagation();
+      playSfx('click');
       onClick();
     });
     const text = this.makeText(x + w / 2, y + h / 2, label, {
@@ -492,6 +496,7 @@ export class PropEditorScene extends Phaser.Scene {
 
   selectProp(id) {
     if (!propStore.get(id) || id === this.selectedPropId) return;
+    playSfx('click');
     this.selectedPropId = id;
     this.page = 0;
     this.selectedSlot = 1;

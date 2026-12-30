@@ -1,0 +1,404 @@
+// Project screen. Launches the edited game as a complete play mode, saves the
+// project on the device, exports it as a shareable file, imports a project
+// file back and shows the current high score and project contents.
+
+import {
+  saveProject,
+  exportProjectFile,
+  importProjectFile,
+  projectSummary,
+  PROJECT_FILE_NAME
+} from '../project/projectStore.js';
+import { getMusicVolume, musicEnabled } from '../audio/music.js';
+import { getSfxVolume, playSfx } from '../audio/sfx.js';
+import { haptic } from '../haptics.js';
+
+const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
+
+const COL = {
+  bg: 0x0b111d,
+  panel: 0x131b2b,
+  panel2: 0x1a2438,
+  border: 0x2a3650,
+  gold: 0xf2c14e,
+  btn: 0x142033,
+  green: 0x14532d,
+  greenStroke: 0x86efac,
+  blue: 0x1e3a5f,
+  blueStroke: 0x7dd3fc,
+  orange: 0x3b2606,
+  orangeStroke: 0xfb923c,
+  red: 0xb91c1c
+};
+
+const WEATHER_LABELS = {
+  clear: 'Clear',
+  rain: 'Rain',
+  storm: 'Storm',
+  snow: 'Snow',
+  fog: 'Fog'
+};
+
+export class ProjectScene extends Phaser.Scene {
+  constructor() {
+    super('Project');
+  }
+
+  create() {
+    this.leaving = false;
+    this.destroyed = false;
+    this.importing = false;
+    this.importInput = null;
+    this.root = null;
+    this.statusText = null;
+    this.status = {
+      text: 'Changes are saved automatically on this device.',
+      tone: 'muted'
+    };
+
+    this.cameras.main.setBackgroundColor(COL.bg);
+    this.cameras.resize(this.scale.width, this.scale.height);
+
+    this.input.keyboard.on('keydown-ESC', this.onEscape, this);
+    this.input.keyboard.addCapture([27]);
+    this.scale.on('resize', this.onResize, this);
+    this.events.once('shutdown', this.cleanup, this);
+
+    this.buildUI();
+  }
+
+  cleanup() {
+    this.destroyed = true;
+    this.input.keyboard.off('keydown-ESC', this.onEscape, this);
+    this.scale.off('resize', this.onResize, this);
+    if (this.importInput && this.importInput.parentNode) {
+      this.importInput.parentNode.removeChild(this.importInput);
+    }
+    this.importInput = null;
+    if (this.root) {
+      this.root.removeAll(true);
+      this.root.destroy();
+      this.root = null;
+    }
+  }
+
+  onResize() {
+    if (this.leaving) return;
+    this.cameras.resize(this.scale.width, this.scale.height);
+    this.buildUI();
+  }
+
+  onEscape() {
+    if (this.importing) return;
+    this.goBack();
+  }
+
+  goBack() {
+    if (this.leaving) return;
+    this.leaving = true;
+    haptic('tick');
+    saveProject();
+    this.scene.start('Brawl');
+  }
+
+  play() {
+    if (this.leaving || this.importing) return;
+    this.leaving = true;
+    haptic('tick');
+    saveProject();
+    this.registry.set('stagePlaytest', true);
+    this.scene.start('Brawl');
+  }
+
+  makeText(x, y, value, style, container = this.root) {
+    const t = this.add
+      .text(x, y, value, { fontFamily: FONT, ...style })
+      .setResolution(2);
+    if (container) container.add(t);
+    return t;
+  }
+
+  addButton(x, y, w, h, label, onClick, fontSize, opts = {}) {
+    const fill = opts.fill !== undefined ? opts.fill : COL.btn;
+    const stroke = opts.stroke !== undefined ? opts.stroke : COL.border;
+    const color = opts.text !== undefined ? opts.text : '#cbd5e1';
+    const rect = this.add
+      .rectangle(x + w / 2, y + h / 2, w, h, fill, 1)
+      .setStrokeStyle(2, stroke, 1);
+    rect.setInteractive(
+      new Phaser.Geom.Rectangle(0, 0, w, h),
+      Phaser.Geom.Rectangle.Contains
+    );
+    rect.on('pointerdown', (pointer, lx, ly, event) => {
+      if (event && event.stopPropagation) event.stopPropagation();
+      playSfx('click');
+      onClick();
+    });
+    const text = this.makeText(
+      x + w / 2,
+      y + h / 2,
+      label,
+      {
+        fontStyle: 'bold',
+        fontSize: `${fontSize}px`,
+        color
+      },
+      null
+    ).setOrigin(0.5);
+    this.root.add([rect, text]);
+    return { rect, text, x, y, w, h };
+  }
+
+  setStatus(text, tone = 'ok') {
+    this.status = { text, tone };
+    this.refreshStatus();
+  }
+
+  refreshStatus() {
+    if (!this.statusText) return;
+    const colors = { ok: '#86efac', bad: '#fca5a5', muted: '#94a3b8' };
+    this.statusText.setText(this.status.text);
+    this.statusText.setColor(colors[this.status.tone] || colors.muted);
+  }
+
+  buildUI() {
+    if (this.root) {
+      this.root.removeAll(true);
+      this.root.destroy();
+    }
+    this.root = this.add.container(0, 0).setDepth(10);
+    this.statusText = null;
+
+    const w = this.scale.width;
+    const h = this.scale.height;
+    const topH = 44;
+    const compact = h < 430;
+
+    // Top bar.
+    this.root.add(this.add.rectangle(0, 0, w, topH, 0x101827, 1).setOrigin(0, 0));
+    this.root.add(
+      this.add.rectangle(0, topH - 2, w, 2, COL.gold, 0.9).setOrigin(0, 0)
+    );
+    const back = this.addButton(6, 6, 58, 32, 'BACK', () => this.goBack(), 11, {
+      stroke: COL.gold,
+      text: '#fde68a'
+    });
+    back.rect.setStrokeStyle(2, COL.gold, 0.9);
+    this.makeText(76, topH / 2, 'PLAY  \u00b7  SAVE  \u00b7  SHARE', {
+      fontStyle: 'bold',
+      fontSize: '12px',
+      color: '#fde68a'
+    }).setOrigin(0, 0.5);
+
+    const summary = projectSummary();
+    const panelW = Math.min(w - 24, 540);
+    const bx = Math.round(w / 2 - panelW / 2);
+    const btnH = compact ? 38 : 44;
+    const gap = compact ? 6 : 8;
+    const titleH = compact ? 28 : 34;
+    const scoreH = compact ? 46 : 56;
+    const infoH = compact ? 76 : 92;
+    const noteH = compact ? 16 : 20;
+    const statusH = compact ? 16 : 20;
+    const contentH =
+      titleH + 4 + scoreH + 4 + infoH + 6 + noteH + gap + btnH + gap + btnH + gap + btnH + gap + statusH + 8;
+    const top = Math.max(topH + 6, topH + Math.round((h - topH - contentH) / 2));
+    let y = top;
+
+    // Heading.
+    this.makeText(w / 2, y + titleH / 2, 'PROJECT', {
+      fontStyle: 'bold italic',
+      fontSize: compact ? '24px' : '30px',
+      color: '#ffe066',
+      stroke: '#7f1d1d',
+      strokeThickness: 5
+    }).setOrigin(0.5);
+    y += titleH + 4;
+
+    // High score block.
+    const scorePanel = this.add
+      .rectangle(w / 2, y + scoreH / 2, panelW, scoreH, COL.panel, 1)
+      .setStrokeStyle(1, COL.border, 1);
+    this.root.add(scorePanel);
+    this.makeText(bx + 14, y + scoreH / 2 - (compact ? 8 : 11), 'HIGH SCORE', {
+      fontStyle: 'bold',
+      fontSize: '10px',
+      color: '#fca5a5'
+    }).setOrigin(0, 0.5);
+    this.makeText(
+      bx + panelW - 14,
+      y + scoreH / 2 + (compact ? 4 : 5),
+      String(summary.highScore).padStart(6, '0'),
+      {
+        fontStyle: 'bold',
+        fontSize: compact ? '24px' : '30px',
+        color: '#fde047',
+        stroke: '#3b0a0a',
+        strokeThickness: 4
+      }
+    ).setOrigin(1, 0.5);
+    y += scoreH + 4;
+
+    // Project contents summary.
+    const infoPanel = this.add
+      .rectangle(w / 2, y + infoH / 2, panelW, infoH, COL.panel, 1)
+      .setStrokeStyle(1, COL.border, 1);
+    this.root.add(infoPanel);
+    const weather = WEATHER_LABELS[summary.weather] || summary.weather || 'Clear';
+    const musicPct = Math.round(getMusicVolume() * 100);
+    const musicLabel = musicEnabled() ? `Music ${musicPct}%` : 'Music muted';
+    const sfxLabel = `SFX ${Math.round(getSfxVolume() * 100)}%`;
+    const charsLine = `Characters  ${summary.characters}${
+      summary.customCharacters > 0
+        ? `  (${summary.customCharacters} imported)`
+        : ''
+    }`;
+    const propsLine = `Props  ${summary.props}${
+      summary.customProps > 0 ? `  (${summary.customProps} imported)` : ''
+    }`;
+    const stageLine = `Stage  ${summary.waves} waves  \u00b7  ${summary.stageProps} props  \u00b7  ${summary.layers} layers  \u00b7  ${weather}`;
+    const lines = [charsLine, propsLine, stageLine, `Audio  ${musicLabel}  \u00b7  ${sfxLabel}`];
+    const lineH = compact ? 16 : 20;
+    const textTop = y + infoH / 2 - (lines.length * lineH) / 2 + lineH / 2;
+    for (let i = 0; i < lines.length; i++) {
+      this.makeText(bx + 12, textTop + i * lineH, lines[i], {
+        fontStyle: 'bold',
+        fontSize: compact ? '10px' : '11px',
+        color: i === 3 ? '#fdba74' : '#cbd5e1'
+      }).setOrigin(0, 0.5);
+    }
+    y += infoH + 6;
+
+    this.makeText(
+      w / 2,
+      y + noteH / 2,
+      'Characters, props, stage and settings stay on this device.',
+      {
+        fontSize: compact ? '10px' : '11px',
+        color: '#94a3b8'
+      }
+    ).setOrigin(0.5);
+    y += noteH + gap;
+
+    const btnFont = compact ? 12 : 14;
+    // PLAY.
+    this.addButton(bx, y, panelW, btnH, 'PLAY', () => this.play(), btnFont + 2, {
+      fill: COL.green,
+      stroke: COL.greenStroke,
+      text: '#dcfce7'
+    });
+    y += btnH + gap;
+
+    // Save / export side by side.
+    const halfW = Math.floor((panelW - gap) / 2);
+    this.addButton(
+      bx,
+      y,
+      halfW,
+      btnH,
+      'SAVE TO DEVICE',
+      () => this.onSave(),
+      compact ? 10 : 11,
+      { stroke: COL.blueStroke, text: '#bae6fd' }
+    );
+    this.addButton(
+      bx + halfW + gap,
+      y,
+      panelW - halfW - gap,
+      btnH,
+      'EXPORT PROJECT',
+      () => this.onExport(),
+      compact ? 10 : 11,
+      { stroke: COL.gold, text: '#fde68a' }
+    );
+    y += btnH + gap;
+
+    // Import.
+    this.addButton(
+      bx,
+      y,
+      panelW,
+      btnH,
+      'IMPORT PROJECT',
+      () => this.onImport(),
+      compact ? 11 : 12,
+      { fill: COL.orange, stroke: COL.orangeStroke, text: '#ffedd5' }
+    );
+    y += btnH + gap;
+
+    this.statusText = this.makeText(w / 2, y + statusH / 2, '', {
+      fontStyle: 'bold',
+      fontSize: compact ? '10px' : '11px',
+      color: '#94a3b8',
+      align: 'center',
+      wordWrap: { width: Math.max(160, panelW) }
+    }).setOrigin(0.5);
+    this.refreshStatus();
+  }
+
+  onSave() {
+    if (this.leaving || this.importing) return;
+    haptic('tick');
+    const ok = saveProject();
+    this.setStatus(
+      ok ? 'Project saved on this device.' : 'Could not save on this device.',
+      ok ? 'ok' : 'bad'
+    );
+  }
+
+  onExport() {
+    if (this.leaving || this.importing) return;
+    haptic('tick');
+    const result = exportProjectFile();
+    this.setStatus(
+      result.ok
+        ? `Exported ${PROJECT_FILE_NAME}. Check your downloads.`
+        : result.error,
+      result.ok ? 'ok' : 'bad'
+    );
+  }
+
+  onImport() {
+    if (this.leaving || this.importing) return;
+    if (this.importInput && this.importInput.parentNode) {
+      this.importInput.parentNode.removeChild(this.importInput);
+    }
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.json,application/json';
+    input.style.position = 'fixed';
+    input.style.left = '-9999px';
+    input.style.top = '0';
+    document.body.appendChild(input);
+    this.importInput = input;
+
+    const cleanupInput = () => {
+      if (input.parentNode) input.parentNode.removeChild(input);
+      if (this.importInput === input) this.importInput = null;
+    };
+
+    input.addEventListener('change', async () => {
+      const file = input.files && input.files[0];
+      cleanupInput();
+      if (!file || this.destroyed || this.leaving) return;
+      this.importing = true;
+      this.setStatus('Importing project...', 'muted');
+      const result = await importProjectFile(file);
+      if (this.destroyed || this.leaving) return;
+      this.importing = false;
+      if (!result.ok) {
+        haptic('tick');
+        this.setStatus(result.error || 'Could not import that project.', 'bad');
+        return;
+      }
+      haptic('tick');
+      this.setStatus('Project imported. Loading the game...', 'ok');
+      this.time.delayedCall(450, () => {
+        if (this.leaving || this.destroyed) return;
+        this.leaving = true;
+        this.scene.start('Boot');
+      });
+    });
+    input.click();
+  }
+}

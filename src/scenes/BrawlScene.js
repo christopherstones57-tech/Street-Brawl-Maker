@@ -26,6 +26,8 @@ import { stageStore, obstacleFootprint } from '../stage/stageStore.js';
 import { weatherDef } from '../stage/weatherFx.js';
 import { readGamepad } from '../gamepad.js';
 import { startMusic, setMusicPaused } from '../audio/music.js';
+import { playSfx } from '../audio/sfx.js';
+import { submitScore, getHighScore } from '../project/projectStore.js';
 import { computeLayout } from '../layout.js';
 import { Enemy } from '../entities/Enemy.js';
 import { Player } from '../entities/Player.js';
@@ -66,6 +68,8 @@ export class BrawlScene extends Phaser.Scene {
     this.padPrev = {};
     this.score = 0;
     this.killed = 0;
+    this.highScore = getHighScore();
+    this.newHighScore = false;
     this.runToken = 0;
     this.enemies = [];
     this.ignoreActionsUntil = 0;
@@ -388,6 +392,8 @@ export class BrawlScene extends Phaser.Scene {
 
     this.score = 0;
     this.killed = 0;
+    this.highScore = getHighScore();
+    this.newHighScore = false;
     this.waveIndex = 0;
     this.spawnQueue = [];
     this.phase = 'playing';
@@ -433,6 +439,10 @@ export class BrawlScene extends Phaser.Scene {
       this.player.updateShadow();
     }
 
+    const best = submitScore(this.score);
+    this.highScore = best.highScore;
+    this.newHighScore = best.isNewBest;
+
     this.events.emit('state');
     this.emitHud();
   }
@@ -470,20 +480,19 @@ export class BrawlScene extends Phaser.Scene {
 
   enqueueWave(wave) {
     const count = Phaser.Math.Clamp(Math.round(wave.count || 1), 1, 5);
-    const ox = [-70, 70, -120, 120, 0];
     const oy = [-16, 16, 0, -28, 28];
     for (let i = 0; i < count; i++) {
       this.spawnQueue.push({
-        x: Phaser.Math.Clamp(
-          Math.round(wave.x + ox[i % ox.length]),
-          64,
-          STAGE_WIDTH - 64
-        ),
-        y: Phaser.Math.Clamp(
+        lane: Phaser.Math.Clamp(
           Math.round((wave.y ?? GROUND_Y) + oy[i % oy.length]),
           LANE_MIN_Y + 6,
           LANE_MAX_Y - 6
-        )
+        ),
+        index: i,
+        count,
+        // Alternate sides for groups so punks close in from both edges when
+        // the screen has room for it.
+        preferRight: i % 2 === 1
       });
     }
   }
@@ -496,13 +505,30 @@ export class BrawlScene extends Phaser.Scene {
     );
   }
 
+  /// Pick a spawn point just outside the visible screen on the left or right
+  /// edge, falling back to whichever side has room inside the stage bounds.
+  edgeSpawnX(preferRight) {
+    const view = this.cameras.main.worldView;
+    const margin = 28;
+    const leftX = Math.round(view.left - margin);
+    const rightX = Math.round(view.right + margin);
+    const leftOk = leftX >= 70;
+    const rightOk = rightX <= STAGE_WIDTH - 70;
+    if (leftOk && rightOk) return preferRight ? rightX : leftX;
+    if (leftOk) return leftX;
+    if (rightOk) return rightX;
+    // The whole stage fits on screen: use the edge farther from the player.
+    if (this.player && this.player.x < STAGE_WIDTH / 2) return STAGE_WIDTH - 64;
+    return 64;
+  }
+
   spawnNextFromQueue() {
     if (this.spawnQueue.length === 0) return false;
     if (this.aliveCount() >= MAX_ACTIVE_ENEMIES) return false;
 
     const spot = this.spawnQueue.shift();
-    const x = spot.x;
-    const lane = spot.y;
+    const x = this.edgeSpawnX(spot.preferRight);
+    const lane = spot.lane;
     const enemy = new Enemy(this, x, lane);
     this.enemyGroup.add(enemy);
 
@@ -516,14 +542,6 @@ export class BrawlScene extends Phaser.Scene {
     enemy.body.allowGravity = false;
     enemy.body.reset(x, lane);
     enemy.syncDepth();
-
-    enemy.setAlpha(0);
-    this.tweens.add({
-      targets: enemy,
-      alpha: 1,
-      duration: 240,
-      ease: 'Quad.easeOut'
-    });
 
     this.enemies.push(enemy);
     enemy.updateShadow();
@@ -542,13 +560,29 @@ export class BrawlScene extends Phaser.Scene {
 
   /// Keep every live enemy inside the visible street and the walkable lane so
   /// a knocked-back or retreating punk can never escape or become unreachable.
+  /// Freshly spawned punks first walk in from just outside the screen edge
+  /// before the player-relative leash applies to them.
   keepEnemyInArena(enemy) {
     if (!enemy || enemy.state === 'dead' || !enemy.body || !enemy.body.enable) return;
     const halfView = (this.layout ? this.layout.viewW : 560) / 2;
     const limit = Math.max(160, halfView - 44);
-    let x = Phaser.Math.Clamp(enemy.x, 64, STAGE_WIDTH - 64);
-    x = Phaser.Math.Clamp(x, this.player.x - limit, this.player.x + limit);
     const lane = Phaser.Math.Clamp(enemy.groundY, LANE_MIN_Y, LANE_MAX_Y);
+    let x;
+
+    if (!enemy.entered) {
+      const view = this.cameras.main.worldView;
+      const edge = 100;
+      const minX = Math.max(48, view.left - edge);
+      const maxX = Math.min(STAGE_WIDTH - 48, view.right + edge);
+      x = Phaser.Math.Clamp(Phaser.Math.Clamp(enemy.x, 48, STAGE_WIDTH - 48), minX, maxX);
+      if (Math.abs(enemy.x - this.player.x) <= limit) {
+        enemy.entered = true;
+      }
+    } else {
+      x = Phaser.Math.Clamp(enemy.x, 64, STAGE_WIDTH - 64);
+      x = Phaser.Math.Clamp(x, this.player.x - limit, this.player.x + limit);
+    }
+
     if (Math.abs(x - enemy.x) > 0.5 || Math.abs(lane - enemy.groundY) > 0.5) {
       const vx = enemy.body.velocity ? enemy.body.velocity.x : 0;
       enemy.groundY = lane;
@@ -636,6 +670,7 @@ export class BrawlScene extends Phaser.Scene {
           playerAttack.def === ATTACKS.flyingKick;
         const es = enemy.depthScale || 1;
 
+        playSfx(result.ko ? 'ko' : 'hit');
         this.spawnHit(
           enemy.x - this.player.facing * 8 * es,
           enemy.y - 62 * es,
@@ -672,6 +707,7 @@ export class BrawlScene extends Phaser.Scene {
       );
       if (!hit) continue;
 
+      playSfx(this.player.state === 'dead' ? 'ko' : 'hit');
       this.spawnHit(
         this.player.x - enemy.facing * 6,
         this.player.y - 64,

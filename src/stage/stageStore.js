@@ -128,6 +128,21 @@ function createDefaultStage() {
   return stage;
 }
 
+function finiteNumber(value, fallback) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function makeRestoreId(prefix, used) {
+  let n = 1;
+  let id;
+  do {
+    id = `${prefix}-${n++}`;
+  } while (used.has(id));
+  used.add(id);
+  return id;
+}
+
 let stage = null;
 let ready = false;
 let idCounter = 0;
@@ -158,6 +173,111 @@ export const stageStore = {
   reset() {
     stage = createDefaultStage();
     idCounter = 0;
+  },
+
+  /// Replace the stage with a saved stage object, sanitising every field and
+  /// falling back to defaults for anything missing or invalid. Returns false
+  /// when the saved data is too broken to use, leaving the current stage as is.
+  restore(saved) {
+    if (!saved || typeof saved !== 'object') return false;
+    if (
+      !Array.isArray(saved.layers) ||
+      !Array.isArray(saved.props) ||
+      !Array.isArray(saved.waves)
+    ) {
+      return false;
+    }
+
+    const used = new Set();
+    const layers = [];
+    for (const item of saved.layers) {
+      if (!item || typeof item !== 'object') continue;
+      if (!LAYER_DEFS[item.kind]) continue;
+      const def = LAYER_DEFS[item.kind];
+      let id = typeof item.id === 'string' ? item.id.trim().slice(0, 60) : '';
+      if (!id || used.has(id)) id = makeRestoreId('layer', used);
+      else used.add(id);
+      layers.push({
+        id,
+        kind: item.kind,
+        parallax: Math.max(0, Math.min(1.5, finiteNumber(item.parallax, def.parallax))),
+        depth: Math.max(-160, Math.min(-35, finiteNumber(item.depth, def.depth))),
+        y: Math.max(-600, Math.min(400, finiteNumber(item.y, def.y))),
+        scale: Math.max(0.25, Math.min(8, finiteNumber(item.scale, def.scale)))
+      });
+    }
+
+    const propsList = [];
+    for (const item of saved.props) {
+      if (!item || typeof item !== 'object') continue;
+      const propId =
+        typeof item.propId === 'string' ? item.propId.trim().slice(0, 60) : '';
+      if (!propId) continue;
+      const rawX = finiteNumber(item.x, NaN);
+      const rawY = finiteNumber(item.y, NaN);
+      if (!Number.isFinite(rawX) || !Number.isFinite(rawY)) continue;
+      let id = typeof item.id === 'string' ? item.id.trim().slice(0, 60) : '';
+      if (!id || used.has(id)) id = makeRestoreId('prop', used);
+      else used.add(id);
+      const solid = Boolean(item.solid);
+      const y = solid
+        ? Math.max(LANE_MIN_Y + 4, Math.min(LANE_MAX_Y - 4, Math.round(rawY)))
+        : Math.max(0, Math.min(LANE_MAX_Y, Math.round(rawY)));
+      propsList.push({
+        id,
+        propId,
+        x: Math.max(0, Math.min(STAGE_WIDTH, Math.round(rawX))),
+        y,
+        scale: Math.max(0.5, Math.min(6, finiteNumber(item.scale, 1))),
+        depth: Math.max(-140, Math.min(40, finiteNumber(item.depth, -24))),
+        solid
+      });
+    }
+
+    const waves = [];
+    for (const item of saved.waves) {
+      if (!item || typeof item !== 'object') continue;
+      const rawX = finiteNumber(item.x, NaN);
+      if (!Number.isFinite(rawX)) continue;
+      let id = typeof item.id === 'string' ? item.id.trim().slice(0, 60) : '';
+      if (!id || used.has(id)) id = makeRestoreId('wave', used);
+      else used.add(id);
+      waves.push({
+        id,
+        x: Math.max(40, Math.min(STAGE_WIDTH - 40, Math.round(rawX))),
+        y: Math.max(
+          LANE_MIN_Y,
+          Math.min(LANE_MAX_Y, Math.round(finiteNumber(item.y, GROUND_Y)))
+        ),
+        count: Math.max(1, Math.min(5, Math.round(finiteNumber(item.count, 1))))
+      });
+    }
+
+    const start = saved.start && typeof saved.start === 'object' ? saved.start : {};
+    const nextStage = {
+      width: STAGE_WIDTH,
+      weather: WEATHER_ORDER.includes(saved.weather) ? saved.weather : 'clear',
+      start: {
+        x: Math.max(40, Math.min(STAGE_WIDTH - 40, Math.round(finiteNumber(start.x, 220)))),
+        y: Math.max(
+          LANE_MIN_Y,
+          Math.min(LANE_MAX_Y, Math.round(finiteNumber(start.y, GROUND_Y)))
+        )
+      },
+      layers,
+      props: propsList,
+      waves
+    };
+
+    let maxId = 0;
+    for (const id of used) {
+      const m = /-(\d+)$/.exec(id);
+      if (m) maxId = Math.max(maxId, Number(m[1]));
+    }
+    stage = nextStage;
+    idCounter = maxId;
+    ready = true;
+    return true;
   },
 
   newId(prefix) {

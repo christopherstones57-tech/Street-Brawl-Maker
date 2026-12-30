@@ -7,6 +7,7 @@ import { HudScene } from './scenes/HudScene.js';
 import { EditorScene } from './scenes/EditorScene.js';
 import { PropEditorScene } from './scenes/PropEditorScene.js';
 import { StageEditorScene } from './scenes/StageEditorScene.js';
+import { ProjectScene } from './scenes/ProjectScene.js';
 import { themeValue } from './theme.js';
 
 // On window so the running game can be inspected from outside the module graph.
@@ -42,5 +43,13 @@ window.game = new Phaser.Game({
     activePointers: 3
   },
 
-  scene: [BootScene, BrawlScene, HudScene, EditorScene, PropEditorScene, StageEditorScene]
+  scene: [
+    BootScene,
+    BrawlScene,
+    HudScene,
+    EditorScene,
+    PropEditorScene,
+    StageEditorScene,
+    ProjectScene
+  ]
 });
