@@ -1,10 +1,12 @@
 // Built-in enemy and boss roster. Each entry names a character in the
 // character store (its art is painted in src/art/characterArt.js) and carries
 // the combat numbers that make it feel different from the rest of the roster:
-// sixteen street enemies from a first punk to the rival, plus five bosses.
+// sixteen street enemies from a first punk to the rival, plus five bosses and
+// the boss punk that leads a boss wave.
 
 export const PLAYER_ID = 'player';
 export const DEFAULT_ENEMY_ID = 'enemy';
+export const BOSS_PUNK_ID = 'boss-punk';
 
 function enemyDef(id, name, tier, extra = {}) {
   return {
@@ -110,14 +112,31 @@ export const BUILTIN_BOSSES = [
   })
 ];
 
+// The boss punk spawned by a boss wave: a larger, tougher punk with more
+// health and heavier punches than the street punks. It is not one of the
+// random bosses on the final wave; only a boss wave brings it out.
+const BOSS_PUNK_PROFILE = bossDef(BOSS_PUNK_ID, 'BOSS PUNK', {
+  maxHealth: 110,
+  speed: 90,
+  attackRangeX: 60,
+  attackCooldownMin: 640,
+  attackCooldownMax: 1060,
+  damageMul: 1.5,
+  knockbackMul: 1.35,
+  attackDurationMul: 1.1,
+  scaleMul: 1.22,
+  scoreMul: 4
+});
+
 export const BUILTIN_ROSTER = [
   { id: PLAYER_ID, name: 'REX', role: 'player' },
   ...BUILTIN_ENEMIES.map((e) => ({ id: e.id, name: e.name, role: e.role })),
-  ...BUILTIN_BOSSES.map((b) => ({ id: b.id, name: b.name, role: b.role }))
+  ...BUILTIN_BOSSES.map((b) => ({ id: b.id, name: b.name, role: b.role })),
+  { id: BOSS_PUNK_ID, name: 'BOSS PUNK', role: 'boss' }
 ];
 
 const PROFILE_BY_ID = new Map();
-for (const def of [...BUILTIN_ENEMIES, ...BUILTIN_BOSSES]) {
+for (const def of [...BUILTIN_ENEMIES, ...BUILTIN_BOSSES, BOSS_PUNK_PROFILE]) {
   PROFILE_BY_ID.set(def.id, def);
 }
 

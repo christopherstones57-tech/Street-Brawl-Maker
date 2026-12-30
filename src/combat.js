@@ -104,6 +104,10 @@ export const ATTACKS = {
 
 export const SCORE_KO = 300;
 
+// Defeating the boss of a boss wave clears the rest of its wave and pays this
+// large score bonus on top of the knockout score.
+export const SCORE_BOSS = 2000;
+
 // Combo counter: hits chained inside the window keep the counter rising, and
 // chains of three or more earn a small extra score bonus per hit.
 export const COMBO = {

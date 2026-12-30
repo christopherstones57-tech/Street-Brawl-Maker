@@ -920,7 +920,7 @@ export class StageEditorScene extends Phaser.Scene {
       this.makeText(
         cx,
         y + 7,
-        `WAVE  x ${Math.round(wave.x)}  y ${Math.round(wave.y)}  COUNT ${wave.count}`,
+        `WAVE  x ${Math.round(wave.x)}  y ${Math.round(wave.y)}  COUNT ${wave.count}${wave.boss ? '  BOSS' : ''}`,
         { fontStyle: 'bold', fontSize: '9px', color: '#fde68a' },
         this.panelContent
       ).setOrigin(0, 0.5);
@@ -931,6 +931,19 @@ export class StageEditorScene extends Phaser.Scene {
       this.addButton(cx + (bw + 4) * 2, y, bw, bh, 'DELETE', () => this.deleteSelectedWave(), 9, this.panelContent, {
         fill: 0x2b1418, stroke: 0xfb7185, text: '#fecdd3'
       });
+      y += bh + 6;
+      // Boss wave flag: the wave brings out the boss punk instead of a punk.
+      this.addButton(
+        cx,
+        y,
+        cw,
+        bh,
+        wave.boss ? 'BOSS WAVE: ON' : 'BOSS WAVE: OFF',
+        () => this.toggleBossWave(),
+        9,
+        this.panelContent,
+        wave.boss ? { active: true, fill: 0x3b0f1a, stroke: 0xfb7185, text: '#fecdd3' } : null
+      );
       y += bh + 6;
     } else {
       this.makeText(
@@ -980,7 +993,9 @@ export class StageEditorScene extends Phaser.Scene {
         rowY,
         cw,
         rowH - 3,
-        `W${idx}   x ${Math.round(w.x)}   y ${Math.round(w.y)}   enemies ${w.count}`,
+        `W${idx}   x ${Math.round(w.x)}   y ${Math.round(w.y)}   ${
+          w.boss ? `BOSS  x${w.count}` : `enemies ${w.count}`
+        }`,
         () => this.selectWave(w.id),
         9,
         this.panelContent,
@@ -1026,6 +1041,17 @@ export class StageEditorScene extends Phaser.Scene {
     const wave = this.selectedWave();
     if (!wave) return;
     wave.count = clamp((wave.count || 1) + delta, 1, 5);
+    haptic('tick');
+    this.rebuildPanel();
+    this.viewDirty = true;
+  }
+
+  /// Flag the selected wave as a boss wave (or back to a normal wave): the
+  /// wave then spawns the boss punk on its first spawn.
+  toggleBossWave() {
+    const wave = this.selectedWave();
+    if (!wave) return;
+    wave.boss = !wave.boss;
     haptic('tick');
     this.rebuildPanel();
     this.viewDirty = true;
@@ -1253,6 +1279,7 @@ export class StageEditorScene extends Phaser.Scene {
       const w = stage.waves[i];
       const p = this.worldToScreen(w.x, w.y);
       const selected = sel && sel.type === 'wave' && sel.id === w.id;
+      const bossWave = Boolean(w.boss);
       if (selected) {
         ctx.strokeStyle = COL.gold;
         ctx.lineWidth = 2;
@@ -1260,19 +1287,25 @@ export class StageEditorScene extends Phaser.Scene {
         ctx.arc(p.x, p.y - 12, 14, 0, Math.PI * 2);
         ctx.stroke();
       }
-      ctx.fillStyle = '#3b1d06';
-      ctx.strokeStyle = COL.orange;
+      ctx.fillStyle = bossWave ? '#3b0a1a' : '#3b1d06';
+      ctx.strokeStyle = bossWave ? '#fb7185' : COL.orange;
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.arc(p.x, p.y - 12, 9, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = '#fdba74';
+      ctx.fillStyle = bossWave ? '#fecdd3' : '#fdba74';
       ctx.font = 'bold 8px system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(String(i + 1), p.x, p.y - 12);
-      this.drawMarkerLabel(ctx, `x${w.count}`, p.x + 13, p.y - 12, '#fdba74');
+      this.drawMarkerLabel(
+        ctx,
+        bossWave ? 'BOSS' : `x${w.count}`,
+        p.x + (bossWave ? 17 : 13),
+        p.y - 12,
+        bossWave ? '#fecdd3' : '#fdba74'
+      );
     }
 
     if (sel && sel.type === 'prop') {
@@ -1362,9 +1395,9 @@ export class StageEditorScene extends Phaser.Scene {
       ctx.fillRect(mapX(p.x) - 1, mapY(p.y) - 1, p.solid ? 3 : 2, p.solid ? 3 : 2);
     }
     for (const w of stage.waves || []) {
-      ctx.fillStyle = '#fb923c';
+      ctx.fillStyle = w.boss ? '#f43f5e' : '#fb923c';
       ctx.beginPath();
-      ctx.arc(mapX(w.x), mapY(w.y), 2.5, 0, Math.PI * 2);
+      ctx.arc(mapX(w.x), mapY(w.y), w.boss ? 3 : 2.5, 0, Math.PI * 2);
       ctx.fill();
     }
     if (stage.start) {
@@ -1492,7 +1525,8 @@ export class StageEditorScene extends Phaser.Scene {
       id: stageStore.newId('wave'),
       x: clamp(Math.round(wx), 40, stage.width - 40),
       y: clamp(Math.round(wy), LANE_MIN_Y, LANE_MAX_Y),
-      count: 1
+      count: 1,
+      boss: false
     };
     stage.waves.push(wave);
     this.selection = { type: 'wave', id: wave.id };

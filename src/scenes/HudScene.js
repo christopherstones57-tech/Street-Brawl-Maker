@@ -306,8 +306,36 @@ export class HudScene extends Phaser.Scene {
 
     this.root.add([this.scoreText, this.enemyText, this.hiText, pauseBase, pauseIcon]);
 
+    // Boss health bar: a wide bar under the top bar with the boss's name,
+    // shown while a boss is alive on the street.
+    this.comboBaseY = 74;
+    this.comboBossY = 116;
+    const bossNameY = topH + 16;
+    const bossBarY = topH + 38;
+    const bossBarW = Math.max(160, width - 24);
+    const bossBarH = 18;
+    this.bossNameText = this.makeText(width / 2, bossNameY, '', {
+      fontStyle: 'bold',
+      fontSize: '13px',
+      color: '#fde68a',
+      stroke: '#05070d',
+      strokeThickness: 4
+    })
+      .setOrigin(0.5)
+      .setVisible(false);
+    this.bossBarBack = this.add
+      .rectangle(width / 2, bossBarY, bossBarW, bossBarH, 0x1f2937, 0.96)
+      .setStrokeStyle(2, 0xf2c14e, 1)
+      .setVisible(false);
+    this.bossBarFill = this.add
+      .rectangle(12 + 3, bossBarY, bossBarW - 6, bossBarH - 6, 0xef4444, 1)
+      .setOrigin(0, 0.5)
+      .setVisible(false);
+    this.bossBarMaxW = bossBarW - 6;
+    this.root.add([this.bossBarBack, this.bossBarFill, this.bossNameText]);
+
     // Combo counter, shown under the bar while a hit chain is running.
-    this.comboText = this.makeText(width / 2, 74, '', {
+    this.comboText = this.makeText(width / 2, this.comboBaseY, '', {
       fontStyle: 'bold',
       fontSize: `${Phaser.Math.Clamp(Math.floor(width * 0.062), 20, 34)}px`,
       color: '#fde047',
@@ -711,7 +739,29 @@ export class HudScene extends Phaser.Scene {
       this.buttons.special.icon.setAlpha(on ? 1 : 0.45);
     }
 
+    // Boss health bar: a wide bar with the boss's name at the top of the HUD,
+    // shown only while a boss is alive and the run is in play.
+    const boss = b.phase === 'playing' && b.activeBoss ? b.activeBoss() : null;
+    if (this.bossBarBack) {
+      const showBoss = Boolean(boss);
+      this.bossBarBack.setVisible(showBoss);
+      this.bossBarFill.setVisible(showBoss);
+      this.bossNameText.setVisible(showBoss);
+      if (boss) {
+        this.bossNameText.setText((boss.profile && boss.profile.name) || 'BOSS');
+        const bossRatio = Phaser.Math.Clamp(
+          boss.health / Math.max(1, boss.maxHealth),
+          0,
+          1
+        );
+        this.bossBarFill.displayWidth = Math.max(2, this.bossBarMaxW * bossRatio);
+        this.bossBarFill.setFillStyle(bossRatio > 0.35 ? 0xef4444 : 0xf59e0b, 1);
+      }
+    }
+
     if (this.comboText) {
+      const comboY = boss ? this.comboBossY : this.comboBaseY;
+      if (this.comboText.y !== comboY) this.comboText.setY(comboY);
       const combo = b.phase === 'playing' ? b.combo || 0 : 0;
       if (combo >= 2) {
         if (this.comboFadeTween) {

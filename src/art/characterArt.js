@@ -1,8 +1,10 @@
-// Vector-drawn fighters for the whole built-in cast: Rex, sixteen enemies and
-// five bosses. Every character is painted with smooth canvas shapes (gradients,
-// tapered limbs, faces, hair, clothes and accessories) at a supersampled
-// resolution and then quantised into the editable indexed 256x512 sheet: a 4x4
-// grid of 64x128 cells holding sixteen animation frames.
+// Vector-drawn fighters for the whole built-in cast: Rex, sixteen enemies,
+// five bosses and the boss punk of a boss wave. Every character is painted
+// with smooth canvas shapes (gradients, tapered limbs, faces, hair, clothes
+// and accessories) at a supersampled resolution, finished with a dark contour,
+// a soft top-to-bottom shade and a rim light, then quantised into the editable
+// indexed 256x512 sheet: a 4x4 grid of 64x128 cells holding sixteen frames.
+// The finished cast is saved on the device as the default characters.
 
 import {
   SHEET_W,
@@ -15,8 +17,13 @@ import {
 } from '../characters/characterStore.js';
 import { BUILTIN_ROSTER } from '../characters/roster.js';
 import { canvasToIndexed } from '../props/quantize.js';
+import { encodePixels, decodePixels } from '../project/projectStore.js';
 
 const SS = 2.5;
+// Contour colour drawn around every finished frame and the tint of the rim
+// light on its top-left edge.
+const OUTLINE_COLOR = '#150e1c';
+const RIM_COLOR = 'rgba(255, 246, 224, 0.55)';
 
 // (16 poses below cover idle, walk, jump, punch, kick, fly kick, special and hurt.)
 
@@ -352,6 +359,19 @@ const STYLES = {
     gloves: { main: '#222a15', shade: '#12160b' },
     pants: { kind: 'long', main: '#2b3320', shade: '#151a0e', trim: '#e63946' },
     shoes: { kind: 'boot', main: '#222a15', sole: '#000000', accent: '#e63946' }
+  },
+  // The boss wave's punk: the same street punk build in its own colours, with
+  // a burning red mohawk and black-and-gold gear so it stands apart from the
+  // green-haired punks around it.
+  'boss-punk': {
+    skin: SKIN.tan,
+    build: { w: 1.1, h: 1.04, arm: 1.1, leg: 1.06, head: 1.02 },
+    hair: { style: 'mohawk', color: '#e11d48', hi: '#fda4af' },
+    facial: { shades: true, beard: '#2b1d14' },
+    top: { kind: 'vest', main: '#1f2937', shade: '#111827', accent: '#f2c14e', accentShade: '#a87b1f' },
+    gloves: { main: '#f2c14e', shade: '#a87b1f' },
+    pants: { kind: 'long', main: '#1b1b27', shade: '#0d0d15', trim: '#f2c14e' },
+    shoes: { kind: 'boot', main: '#2b1d14', sole: '#f2c14e', accent: '#e11d48' }
   }
 };
 
@@ -1769,18 +1789,80 @@ export function buildBuiltinCharacter(id) {
   paint.height = Math.round(FRAME_H * SS);
   const paintCtx = paint.getContext('2d');
 
+  // Finishing pass scratch canvases: the painted frame's silhouette (for the
+  // dark contour), the rim light cut from that silhouette, and the finished
+  // frame the outline, sprite, shade and rim light are layered onto.
+  const sil = document.createElement('canvas');
+  sil.width = paint.width;
+  sil.height = paint.height;
+  const silCtx = sil.getContext('2d');
+  const rim = document.createElement('canvas');
+  rim.width = paint.width;
+  rim.height = paint.height;
+  const rimCtx = rim.getContext('2d');
+  const frame = document.createElement('canvas');
+  frame.width = paint.width;
+  frame.height = paint.height;
+  const frameCtx = frame.getContext('2d');
+  const edge = Math.max(2, Math.round(SS * 1.1));
+  const outline = Math.max(2, Math.round(SS * 0.8));
+
   for (let slot = 0; slot < FRAME_COUNT; slot++) {
     paintCtx.setTransform(1, 0, 0, 1, 0, 0);
     paintCtx.clearRect(0, 0, paint.width, paint.height);
     paintFrame(paintCtx, theme, POSES[SLOT_POSES[slot]] || POSES.idleA);
+
+    // Silhouette of the painted frame in the contour colour.
+    silCtx.setTransform(1, 0, 0, 1, 0, 0);
+    silCtx.globalCompositeOperation = 'source-over';
+    silCtx.clearRect(0, 0, sil.width, sil.height);
+    silCtx.drawImage(paint, 0, 0);
+    silCtx.globalCompositeOperation = 'source-in';
+    silCtx.fillStyle = OUTLINE_COLOR;
+    silCtx.fillRect(0, 0, sil.width, sil.height);
+    silCtx.globalCompositeOperation = 'source-over';
+
+    // Rim light: the top-left edge of the silhouette, where the street light
+    // catches each fighter.
+    rimCtx.setTransform(1, 0, 0, 1, 0, 0);
+    rimCtx.globalCompositeOperation = 'source-over';
+    rimCtx.clearRect(0, 0, rim.width, rim.height);
+    rimCtx.drawImage(sil, 0, 0);
+    rimCtx.globalCompositeOperation = 'destination-out';
+    rimCtx.drawImage(sil, edge, edge);
+    rimCtx.globalCompositeOperation = 'source-in';
+    rimCtx.fillStyle = RIM_COLOR;
+    rimCtx.fillRect(0, 0, rim.width, rim.height);
+    rimCtx.globalCompositeOperation = 'source-over';
+
+    // Layer it all together: contour around the sprite, the painted frame,
+    // a soft top-to-bottom shade over the sprite and the rim light on top.
+    frameCtx.setTransform(1, 0, 0, 1, 0, 0);
+    frameCtx.globalCompositeOperation = 'source-over';
+    frameCtx.clearRect(0, 0, frame.width, frame.height);
+    for (let a = 0; a < 8; a++) {
+      const ang = (Math.PI / 4) * a;
+      frameCtx.drawImage(sil, Math.cos(ang) * outline, Math.sin(ang) * outline);
+    }
+    frameCtx.drawImage(paint, 0, 0);
+    frameCtx.globalCompositeOperation = 'source-atop';
+    const shade = frameCtx.createLinearGradient(0, frame.height * 0.08, 0, frame.height);
+    shade.addColorStop(0, 'rgba(255, 255, 255, 0.14)');
+    shade.addColorStop(0.45, 'rgba(255, 255, 255, 0)');
+    shade.addColorStop(1, 'rgba(18, 8, 32, 0.22)');
+    frameCtx.fillStyle = shade;
+    frameCtx.fillRect(0, 0, frame.width, frame.height);
+    frameCtx.globalCompositeOperation = 'source-over';
+    frameCtx.drawImage(rim, 0, 0);
+
     const col = slot % GRID_COLS;
     const row = Math.floor(slot / GRID_COLS);
     sheetCtx.drawImage(
-      paint,
+      frame,
       0,
       0,
-      paint.width,
-      paint.height,
+      frame.width,
+      frame.height,
       col * FRAME_W,
       row * FRAME_H,
       FRAME_W,
@@ -1805,11 +1887,69 @@ export function buildAllBuiltinCharacters() {
   });
 }
 
+// The painted default cast is saved on the device and remembered for later
+// launches: it is only painted again when this version changes with the art.
+const DEFAULTS_VERSION = 1;
+const DEFAULTS_STORAGE_KEY = 'street-brawl-maker.defaults.v1';
+
+function saveDefaultCast(cast) {
+  try {
+    const saved = cast.map((char) => ({
+      id: char.id,
+      name: char.name,
+      role: char.role,
+      pixels: encodePixels(char.pixels),
+      palette: char.palette
+    }));
+    localStorage.setItem(
+      DEFAULTS_STORAGE_KEY,
+      JSON.stringify({ version: DEFAULTS_VERSION, cast: saved })
+    );
+  } catch {
+    // No storage or it is full: the default cast is painted again next launch.
+  }
+}
+
+function loadDefaultCast() {
+  try {
+    const raw = localStorage.getItem(DEFAULTS_STORAGE_KEY);
+    if (!raw) return null;
+    const data = JSON.parse(raw);
+    if (!data || data.version !== DEFAULTS_VERSION || !Array.isArray(data.cast)) {
+      return null;
+    }
+    const cast = [];
+    for (const item of data.cast) {
+      if (!item || typeof item.id !== 'string' || !item.id) return null;
+      const pixels = decodePixels(item.pixels, SHEET_W * SHEET_H);
+      if (!pixels) return null;
+      cast.push({
+        id: item.id,
+        name: typeof item.name === 'string' ? item.name : item.id.toUpperCase(),
+        role: item.role,
+        pixels,
+        palette: item.palette
+      });
+    }
+    return cast.length > 0 ? cast : null;
+  } catch {
+    return null;
+  }
+}
+
 /// Make sure the character store holds the built-in cast before a scene uses
-/// it (boot, brawl or any of the editors).
+/// it (boot, brawl or any of the editors). The cast is painted once, saved on
+/// the device as its default characters and remembered from there on.
 export function ensureCharacterStore() {
   if (!characterStore.ready) {
-    characterStore.init(buildAllBuiltinCharacters());
+    const saved = loadDefaultCast();
+    if (saved) {
+      characterStore.init(saved);
+    } else {
+      const built = buildAllBuiltinCharacters();
+      characterStore.init(built);
+      saveDefaultCast(built);
+    }
   }
   return characterStore;
 }

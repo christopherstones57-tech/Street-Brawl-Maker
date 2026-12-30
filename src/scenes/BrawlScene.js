@@ -12,6 +12,7 @@ import {
   LANE_MAX_Y,
   DEPTH_TOLERANCE,
   MAX_ACTIVE_ENEMIES,
+  SCORE_BOSS,
   SCORE_KO,
   STAGE_WIDTH,
   THROW,
@@ -22,7 +23,7 @@ import { buildBuiltinProps } from '../art/propArt.js';
 import { ensureCharacterStore } from '../art/characterArt.js';
 import { refreshCharacterTextures } from '../characters/characterRenderer.js';
 import { characterStore } from '../characters/characterStore.js';
-import { enemyProfile } from '../characters/roster.js';
+import { enemyProfile, BOSS_PUNK_ID } from '../characters/roster.js';
 import { propStore } from '../props/propStore.js';
 import { propTextureKey, refreshPropTextures } from '../props/propRenderer.js';
 import { stageStore, obstacleFootprint } from '../stage/stageStore.js';
@@ -339,6 +340,17 @@ export class BrawlScene extends Phaser.Scene {
     return n;
   }
 
+  /// The boss on the street right now, or null when none is alive. A boss
+  /// wave's boss punk and the named bosses of the final wave both count, and
+  /// the HUD shows the boss health bar for whichever is fighting.
+  activeBoss() {
+    for (const enemy of this.enemies) {
+      if (!enemy || enemy.isDestroyed) continue;
+      if (enemy.isBoss && enemy.state !== 'dead') return enemy;
+    }
+    return null;
+  }
+
   enemiesLeft() {
     return this.aliveCount() + this.spawnQueue.length + this.remainingUnactivated();
   }
@@ -482,11 +494,13 @@ export class BrawlScene extends Phaser.Scene {
 
   /// Choose which character in the enemy roster spawns for one slot of a
   /// wave: regular enemies unlock as the stage goes on, and the last spawn
-  /// of the final wave is one of the bosses.
+  /// of the final wave is one of the bosses. The boss punk only comes out
+  /// when a wave is flagged as a boss wave, so it is left out of both pools.
   pickEnemyType(waveNumber, spawnIndex, count) {
     const regular = [];
     const bosses = [];
     for (const id of characterStore.enemyIds()) {
+      if (id === BOSS_PUNK_ID) continue;
       if (enemyProfile(id).boss) bosses.push(id);
       else regular.push(id);
     }
@@ -507,6 +521,9 @@ export class BrawlScene extends Phaser.Scene {
     const count = Phaser.Math.Clamp(Math.round(wave.count || 1), 1, 5);
     const oy = [-16, 16, 0, -28, 28];
     for (let i = 0; i < count; i++) {
+      // A boss wave brings out the boss punk in place of a normal punk: the
+      // first spawn is the boss, any further spawns are the wave's usual enemies.
+      const boss = Boolean(wave.boss) && i === 0;
       this.spawnQueue.push({
         lane: Phaser.Math.Clamp(
           Math.round((wave.y ?? GROUND_Y) + oy[i % oy.length]),
@@ -515,7 +532,9 @@ export class BrawlScene extends Phaser.Scene {
         ),
         index: i,
         count,
-        charId: this.pickEnemyType(waveNumber || 0, i, count),
+        waveId: wave.id,
+        boss,
+        charId: boss ? BOSS_PUNK_ID : this.pickEnemyType(waveNumber || 0, i, count),
         // Alternate sides for groups so enemies close in from both edges when
         // the screen has room for it.
         preferRight: i % 2 === 1
@@ -556,6 +575,8 @@ export class BrawlScene extends Phaser.Scene {
     const x = this.edgeSpawnX(spot.preferRight);
     const lane = spot.lane;
     const enemy = new Enemy(this, x, lane, spot.charId);
+    enemy.waveId = spot.waveId;
+    enemy.waveBoss = Boolean(spot.boss);
     this.enemyGroup.add(enemy);
 
     // Re-assert the collision shape in case the physics group touched it.
@@ -1016,6 +1037,8 @@ export class BrawlScene extends Phaser.Scene {
       onComplete: () => this.removeEnemy(enemy)
     });
 
+    if (enemy.waveBoss) this.onBossDefeated(enemy);
+
     if (this.allWavesCleared()) {
       const token = this.runToken;
       this.time.delayedCall(1050, () => {
@@ -1026,6 +1049,31 @@ export class BrawlScene extends Phaser.Scene {
     } else if (this.spawnQueue.length > 0) {
       this.scheduleSpawns(680);
     }
+  }
+
+  /// A boss wave's boss has been knocked out: the rest of its wave is cleared
+  /// off the street (any enemies still up and any spawns still queued) and a
+  /// large score bonus is paid.
+  onBossDefeated(boss) {
+    const waveId = boss.waveId;
+    this.spawnQueue = this.spawnQueue.filter((spot) => spot.waveId !== waveId);
+    for (const other of [...this.enemies]) {
+      if (other === boss || other.isDestroyed || other.waveId !== waveId) continue;
+      if (other.state === 'dead') continue;
+      other.state = 'dead';
+      other.stateTime = 0;
+      if (other.body) other.body.enable = false;
+      if (other.shadow) other.shadow.setVisible(false);
+      this.tweens.add({
+        targets: other,
+        alpha: 0.12,
+        angle: (other.facing >= 0 ? 1 : -1) * 80,
+        duration: 320,
+        ease: 'Cubic.easeOut',
+        onComplete: () => this.removeEnemy(other)
+      });
+    }
+    this.addScore(SCORE_BOSS, boss.x, boss.y - 122 * (boss.depthScale || 1), true);
   }
 
   removeEnemy(enemy) {

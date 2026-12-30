@@ -122,7 +122,8 @@ function createDefaultStage() {
       id: `wave-${k + 1}`,
       x: waveX[k],
       y: GROUND_Y,
-      count: 1
+      count: 1,
+      boss: false
     });
   }
   return stage;
@@ -249,7 +250,8 @@ export const stageStore = {
           LANE_MIN_Y,
           Math.min(LANE_MAX_Y, Math.round(finiteNumber(item.y, GROUND_Y)))
         ),
-        count: Math.max(1, Math.min(5, Math.round(finiteNumber(item.count, 1))))
+        count: Math.max(1, Math.min(5, Math.round(finiteNumber(item.count, 1)))),
+        boss: Boolean(item.boss)
       });
     }
 
