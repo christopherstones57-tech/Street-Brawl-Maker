@@ -4,6 +4,7 @@
 
 import { registerIcons } from '../icons.js';
 import { computeControlLayout, computeLayout, HAS_TOUCH } from '../layout.js';
+import { readGamepad } from '../gamepad.js';
 import { haptic } from '../haptics.js';
 
 const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
@@ -24,6 +25,9 @@ export class HudScene extends Phaser.Scene {
   create() {
     this.brawl = this.scene.get('Brawl');
     this.intent = this.registry.get('brawlIntent');
+    this.padPrev = {};
+    this.editorButton = null;
+    this.propButton = null;
     this.joyPointerId = null;
     this.root = null;
     this.overlay = null;
@@ -50,13 +54,14 @@ export class HudScene extends Phaser.Scene {
     this.brawl.events.on('hud', this.refreshHud, this);
     this.brawl.events.on('state', this.refreshOverlay, this);
 
-    this.input.keyboard.addCapture([13, 27, 67, 80, 82]);
+    this.input.keyboard.addCapture([13, 27, 66, 67, 80, 82]);
     this.input.keyboard.on('keydown-ENTER', this.onConfirmKey, this);
     this.input.keyboard.on('keydown-SPACE', this.onConfirmKey, this);
     this.input.keyboard.on('keydown-R', this.onRestartKey, this);
     this.input.keyboard.on('keydown-ESC', this.onPauseKey, this);
     this.input.keyboard.on('keydown-P', this.onPauseKey, this);
     this.input.keyboard.on('keydown-C', this.onEditorKey, this);
+    this.input.keyboard.on('keydown-B', this.onPropEditorKey, this);
 
     this.input.on('pointermove', this.onPointerMove, this);
     this.input.on('pointerup', this.onPointerUp, this);
@@ -77,8 +82,35 @@ export class HudScene extends Phaser.Scene {
     this.input.keyboard.off('keydown-ESC', this.onPauseKey, this);
     this.input.keyboard.off('keydown-P', this.onPauseKey, this);
     this.input.keyboard.off('keydown-C', this.onEditorKey, this);
+    this.input.keyboard.off('keydown-B', this.onPropEditorKey, this);
     this.input.off('pointermove', this.onPointerMove, this);
     this.input.off('pointerup', this.onPointerUp, this);
+  }
+
+  update() {
+    const pad = readGamepad();
+    if (!pad) {
+      this.padPrev = {};
+      return;
+    }
+    const just = (key) => Boolean(pad[key]) && !this.padPrev[key];
+    const startPressed = just('start');
+    const confirmPressed = just('confirm');
+
+    if (this.brawl) {
+      if (this.brawl.paused) {
+        if (startPressed || confirmPressed) {
+          this.releaseJoystick();
+          this.brawl.setPaused(false);
+        }
+      } else if (this.brawl.phase === 'playing') {
+        if (startPressed) this.togglePause();
+      } else if (startPressed || confirmPressed) {
+        this.releaseJoystick();
+        this.brawl.requestStart();
+      }
+    }
+    this.padPrev = { ...pad };
   }
 
   onResize() {
@@ -225,7 +257,7 @@ export class HudScene extends Phaser.Scene {
     const legend = this.makeText(
       width / 2,
       height - 8,
-      'A/D or \u2190/\u2192 Move  \u00b7  Space Jump  \u00b7  J Punch  \u00b7  K Kick  \u00b7  L Flying Kick  \u00b7  E Special  \u00b7  P Pause',
+      'A/D or \u2190/\u2192 Move  \u00b7  Space Jump  \u00b7  J Punch  \u00b7  K Kick  \u00b7  L Flying Kick  \u00b7  E Special  \u00b7  P Pause\nGamepad: Stick/D-pad Move  \u00b7  A Jump  \u00b7  X Punch  \u00b7  B Kick  \u00b7  Y Flying Kick  \u00b7  LB/RB Special  \u00b7  Start Pause',
       {
         fontSize: '11px',
         color: '#e5e7eb',
@@ -438,12 +470,27 @@ export class HudScene extends Phaser.Scene {
     }
   }
 
+  onPropEditorKey() {
+    if (!this.brawl) return;
+    if (this.brawl.phase !== 'playing' && !this.brawl.paused) {
+      this.openPropEditor();
+    }
+  }
+
   openEditor() {
     if (!this.brawl || this.brawl.phase === 'playing' || this.brawl.paused) return;
     this.releaseJoystick();
     haptic('tick');
     this.scene.stop('Brawl');
     this.scene.start('Editor');
+  }
+
+  openPropEditor() {
+    if (!this.brawl || this.brawl.phase === 'playing' || this.brawl.paused) return;
+    this.releaseJoystick();
+    haptic('tick');
+    this.scene.stop('Brawl');
+    this.scene.start('PropEditor');
   }
 
   refreshHud() {
@@ -483,6 +530,16 @@ export class HudScene extends Phaser.Scene {
       this.pointInRect(pointer, this.editorButton)
     ) {
       this.openEditor();
+      return;
+    }
+    if (
+      !this.brawl.paused &&
+      this.brawl.phase !== 'playing' &&
+      this.propButton &&
+      pointer &&
+      this.pointInRect(pointer, this.propButton)
+    ) {
+      this.openPropEditor();
       return;
     }
     this.releaseJoystick();
@@ -543,6 +600,7 @@ export class HudScene extends Phaser.Scene {
     this.overlay.removeAll(true);
     this.releaseJoystick();
     this.editorButton = null;
+    this.propButton = null;
 
     let overlayVisible = false;
     if (this.brawl.paused) {
@@ -556,6 +614,48 @@ export class HudScene extends Phaser.Scene {
       this.buildEndOverlay(this.brawl.phase);
     }
     this.setRootInteractive(!overlayVisible);
+  }
+
+  buildEditorButtons(y, h) {
+    const { width } = this.layout;
+    const rowW = Math.min(width - 32, 560);
+    const gap = 10;
+    const btnW = Math.floor((rowW - gap) / 2);
+    const leftX = Math.round(width / 2 - rowW / 2);
+    const rightX = leftX + btnW + gap;
+    const fontSize = btnW < 168 ? 11 : 13;
+
+    const charRect = this.add
+      .rectangle(leftX + btnW / 2, y + h / 2, btnW, h, 0x131b2c, 0.96)
+      .setStrokeStyle(2, 0xf2c14e, 0.95);
+    const charLabel = this.makeText(
+      leftX + btnW / 2,
+      y + h / 2,
+      HAS_TOUCH ? 'CHAR EDITOR' : 'CHAR EDITOR (C)',
+      {
+        fontStyle: 'bold',
+        fontSize: `${fontSize}px`,
+        color: '#fde68a'
+      }
+    ).setOrigin(0.5);
+    this.editorButton = { x: leftX, y, w: btnW, h };
+
+    const propRect = this.add
+      .rectangle(rightX + btnW / 2, y + h / 2, btnW, h, 0x131b2c, 0.96)
+      .setStrokeStyle(2, 0xf2c14e, 0.95);
+    const propLabel = this.makeText(
+      rightX + btnW / 2,
+      y + h / 2,
+      HAS_TOUCH ? 'PROP EDITOR' : 'PROP EDITOR (B)',
+      {
+        fontStyle: 'bold',
+        fontSize: `${fontSize}px`,
+        color: '#fde68a'
+      }
+    ).setOrigin(0.5);
+    this.propButton = { x: rightX, y, w: btnW, h };
+
+    this.overlay.add([charRect, charLabel, propRect, propLabel]);
   }
 
   buildTitleOverlay() {
@@ -573,8 +673,8 @@ export class HudScene extends Phaser.Scene {
     const hintSize = height < 430 ? 11 : 14;
     const hintText = HAS_TOUCH
       ? 'Joystick \u2192 move  \u00b7  Hand \u2192 punch  \u00b7  Boots \u2192 kick\nUp arrow \u2192 jump  \u00b7  Diagonal arrow \u2192 flying kick\nFlame \u2192 special (3 per run). Clear all 5 punks to win.'
-      : 'A / D or \u2190 / \u2192  move  \u00b7  Space  jump\nJ  punch  \u00b7  K  kick  \u00b7  L  flying kick  \u00b7  E  special\nP  pause. Clear all 5 punks to win. You have 3 specials.';
-    const hintH = 3 * hintSize * 1.55 + 16;
+      : 'A / D or \u2190 / \u2192  move  \u00b7  Space  jump\nJ  punch  \u00b7  K  kick  \u00b7  L  flying kick  \u00b7  E  special\nP  pause. Clear all 5 punks to win. You have 3 specials.\nGamepad: stick move \u00b7 A jump \u00b7 X punch \u00b7 B kick \u00b7 Y flying kick \u00b7 LB/RB special \u00b7 Start pause';
+    const hintH = (HAS_TOUCH ? 3 : 4) * hintSize * 1.55 + 16;
     const promptH = 44;
     const editorH = 40;
     const total = titleH + 8 + subH + 18 + hintH + 20 + promptH + 10 + editorH;
@@ -631,29 +731,8 @@ export class HudScene extends Phaser.Scene {
       }
     ).setOrigin(0.5);
 
-    const editorW = Math.min(width - 44, Math.max(212, Math.min(286, width * 0.64)));
-    const editorY = top + total - editorH;
-    const editorRect = this.add
-      .rectangle(width / 2, editorY + editorH / 2, editorW, editorH, 0x131b2c, 0.96)
-      .setStrokeStyle(2, 0xf2c14e, 0.95);
-    const editorLabel = this.makeText(
-      width / 2,
-      editorY + editorH / 2,
-      HAS_TOUCH ? 'CHARACTER EDITOR' : 'CHARACTER EDITOR  (C)',
-      {
-        fontStyle: 'bold',
-        fontSize: '14px',
-        color: '#fde68a'
-      }
-    ).setOrigin(0.5);
-    this.editorButton = {
-      x: width / 2 - editorW / 2,
-      y: editorY,
-      w: editorW,
-      h: editorH
-    };
-
-    this.overlay.add([title, sub, hint, prompt, editorRect, editorLabel]);
+    this.buildEditorButtons(top + total - editorH, editorH);
+    this.overlay.add([title, sub, hint, prompt]);
     this.tweens.add({
       targets: prompt,
       alpha: 0.58,
@@ -754,29 +833,8 @@ export class HudScene extends Phaser.Scene {
       }
     ).setOrigin(0.5);
 
-    const editorW = Math.min(width - 44, Math.max(212, Math.min(286, width * 0.64)));
-    const editorY = top + total - editorH;
-    const editorRect = this.add
-      .rectangle(width / 2, editorY + editorH / 2, editorW, editorH, 0x131b2c, 0.96)
-      .setStrokeStyle(2, 0xf2c14e, 0.95);
-    const editorLabel = this.makeText(
-      width / 2,
-      editorY + editorH / 2,
-      HAS_TOUCH ? 'CHARACTER EDITOR' : 'CHARACTER EDITOR  (C)',
-      {
-        fontStyle: 'bold',
-        fontSize: '14px',
-        color: '#fde68a'
-      }
-    ).setOrigin(0.5);
-    this.editorButton = {
-      x: width / 2 - editorW / 2,
-      y: editorY,
-      w: editorW,
-      h: editorH
-    };
-
-    this.overlay.add([title, sub, scoreLabel, scoreValue, prompt, editorRect, editorLabel]);
+    this.buildEditorButtons(top + total - editorH, editorH);
+    this.overlay.add([title, sub, scoreLabel, scoreValue, prompt]);
     this.tweens.add({
       targets: prompt,
       alpha: 0.58,

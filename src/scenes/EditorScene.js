@@ -309,20 +309,29 @@ export class EditorScene extends Phaser.Scene {
     back.text.setColor('#fde68a');
     this.ui.backBtn = back;
 
-    const tabs = ['player', 'enemy'];
+    const tabs = characterStore.ids();
+    const infoReserve = w >= 720 ? 330 : w >= 430 ? 200 : 104;
+    const tabGap = 6;
+    const availTabW = Math.max(40, w - 66 - infoReserve - 8 - tabGap * Math.max(0, tabs.length - 1));
+    const tabW = Math.max(36, Math.min(66, Math.floor(availTabW / Math.max(1, tabs.length))));
+    const tabFont = tabW < 46 ? 8 : tabW < 58 ? 10 : 12;
     let x = 66;
     this.ui.charTabs = {};
     for (const id of tabs) {
       const char = characterStore.get(id);
+      if (!char) continue;
       const selected = id === this.selectedCharId;
-      const btn = this.addButton(x, 6, 66, 32, char.name, () => this.selectCharacter(id), 12);
+      const label = char.name.length > 8 ? char.name.slice(0, 8) : char.name;
+      const btn = this.addButton(x, 6, tabW, 32, label, () => this.selectCharacter(id), tabFont);
       if (selected) {
-        btn.rect.setFillStyle(id === 'player' ? 0x8f1d2c : 0x4c1d95, 1);
-        btn.rect.setStrokeStyle(2, id === 'player' ? 0xfca5a5 : 0xc4b5fd, 1);
+        const fill = id === 'player' ? 0x8f1d2c : id === 'enemy' ? 0x4c1d95 : 0x115e59;
+        const stroke = id === 'player' ? 0xfca5a5 : id === 'enemy' ? 0xc4b5fd : 0x99f6e4;
+        btn.rect.setFillStyle(fill, 1);
+        btn.rect.setStrokeStyle(2, stroke, 1);
         btn.text.setColor('#ffffff');
       }
       this.ui.charTabs[id] = btn;
-      x += 72;
+      x += tabW + tabGap;
     }
 
     let info = '256x512 | 10F';

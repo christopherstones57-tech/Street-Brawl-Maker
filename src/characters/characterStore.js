@@ -135,6 +135,7 @@ function makeCharacter(id, name, builtin) {
 
 const characters = new Map();
 let ready = false;
+let customCounter = 0;
 
 export const characterStore = {
   get ready() {
@@ -143,6 +144,7 @@ export const characterStore = {
 
   init(builtins) {
     characters.clear();
+    customCounter = 0;
     characters.set('player', makeCharacter('player', 'REX', builtins.player));
     characters.set('enemy', makeCharacter('enemy', 'PUNK', builtins.enemy));
     ready = true;
@@ -153,6 +155,25 @@ export const characterStore = {
   },
 
   ids() {
-    return ['player', 'enemy'];
+    return [...characters.keys()];
+  },
+
+  /// Add an imported character sheet to the project. It gets the same 256x512
+  /// sheet, 256-slot palette and editable shapes as the built-in fighters, and
+  /// appears in the character editor alongside them.
+  addCustom(data) {
+    let id;
+    let n;
+    do {
+      customCounter += 1;
+      n = customCounter;
+      id = `char-custom-${n}`;
+    } while (characters.has(id));
+    const char = makeCharacter(id, data.name || `CUSTOM ${n}`, {
+      pixels: data.pixels,
+      palette: data.palette
+    });
+    characters.set(id, char);
+    return char;
   }
 };

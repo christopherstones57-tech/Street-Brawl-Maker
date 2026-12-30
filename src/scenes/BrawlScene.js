@@ -14,10 +14,13 @@ import {
   boxesOverlap,
   hurtBox
 } from '../combat.js';
-import { BUILDING_SPECS } from '../art/stageArt.js';
+import { BUILDING_PROP_IDS, ROADSIDE_PROP_IDS, buildBuiltinProps } from '../art/propArt.js';
 import { buildBuiltinCharacter } from '../art/characterArt.js';
 import { refreshCharacterTextures } from '../characters/characterRenderer.js';
 import { characterStore } from '../characters/characterStore.js';
+import { propStore } from '../props/propStore.js';
+import { propTextureKey, refreshPropTextures } from '../props/propRenderer.js';
+import { readGamepad } from '../gamepad.js';
 import { computeLayout } from '../layout.js';
 import { Enemy } from '../entities/Enemy.js';
 import { Player } from '../entities/Player.js';
@@ -35,12 +38,17 @@ export class BrawlScene extends Phaser.Scene {
         enemy: buildBuiltinCharacter('enemy')
       });
     }
+    if (!propStore.ready) {
+      propStore.init(buildBuiltinProps());
+    }
     // Rebuild the runtime frames from the latest character sheets so edits
     // made in the character editor take effect in play mode.
     refreshCharacterTextures(this);
+    refreshPropTextures(this);
 
     this.phase = 'title';
     this.paused = false;
+    this.padPrev = {};
     this.score = 0;
     this.killed = 0;
     this.pendingSpawns = 0;
@@ -121,19 +129,48 @@ export class BrawlScene extends Phaser.Scene {
       .setOrigin(0, 0)
       .setDepth(-31);
 
-    // Storefront row, overlapped edge to edge.
+    // Storefront row, overlapped edge to edge. Buildings come from the
+    // editable prop library so palette and pixel edits show up here.
+    const buildingIds = BUILDING_PROP_IDS.filter((id) => propStore.get(id));
     let cursor = -44;
     let i = 0;
-    while (cursor < STAGE_WIDTH + 80) {
-      const spec = BUILDING_SPECS[i % BUILDING_SPECS.length];
-      const w = spec.width * 3;
+    while (buildingIds.length > 0 && cursor < STAGE_WIDTH + 80) {
+      const prop = propStore.get(buildingIds[i % buildingIds.length]);
+      const w = prop.width * 3;
       this.add
-        .image(cursor + w / 2, 10, spec.key)
+        .image(cursor + w / 2, 10, propTextureKey(prop.id))
         .setOrigin(0.5, 1)
         .setScale(3)
         .setDepth(-50 - (i % 2));
       cursor += w - 10;
       i++;
+    }
+
+    // Decorative roadside furniture along the curb, behind the fighters.
+    const roadsideIds = ROADSIDE_PROP_IDS.filter((id) => propStore.get(id));
+    if (roadsideIds.length > 0) {
+      let rx = 96;
+      let n = 0;
+      while (rx < STAGE_WIDTH - 40) {
+        const prop = propStore.get(roadsideIds[n % roadsideIds.length]);
+        if (prop) {
+          if (prop.id === 'parked-car') {
+            this.add
+              .image(rx, 62, propTextureKey(prop.id))
+              .setOrigin(0.5, 1)
+              .setScale(2)
+              .setDepth(-22);
+          } else {
+            this.add
+              .image(rx, 22, propTextureKey(prop.id))
+              .setOrigin(0.5, 1)
+              .setScale(2)
+              .setDepth(-24);
+          }
+        }
+        n++;
+        rx += 150 + (n % 3) * 28;
+      }
     }
   }
 
@@ -387,21 +424,36 @@ export class BrawlScene extends Phaser.Scene {
   }
 
   update(time, delta) {
+    const pad = readGamepad();
     if (this.phase !== 'playing') {
+      this.padPrev = pad ? { ...pad } : {};
       if (this.player.state !== 'dead') {
         this.player.setVelocityX(0);
         this.player.idleAnimate(delta);
       }
       return;
     }
-    if (this.paused) return;
+    if (this.paused) {
+      this.padPrev = pad ? { ...pad } : {};
+      return;
+    }
 
     const intent = this.intent;
     this.pollKeyboard();
 
+    if (pad) {
+      if (pad.jump && !this.padPrev.jump) intent.jump = true;
+      if (pad.punch && !this.padPrev.punch) intent.punch = true;
+      if (pad.kick && !this.padPrev.kick) intent.kick = true;
+      if (pad.flying && !this.padPrev.flying) intent.flying = true;
+      if (pad.special && !this.padPrev.special) intent.special = true;
+    }
+    this.padPrev = pad ? { ...pad } : {};
+
     let axis = intent.touchAxis;
     if (this.keyLeft) axis -= 1;
     if (this.keyRight) axis += 1;
+    if (pad && pad.axis) axis += pad.axis;
     intent.axis = Phaser.Math.Clamp(axis, -1, 1);
 
     if (time < this.ignoreActionsUntil) this.clearActions();
