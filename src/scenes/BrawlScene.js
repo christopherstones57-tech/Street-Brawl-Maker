@@ -6,12 +6,14 @@
 import {
   ATTACKS,
   COMBO,
+  DAWDLE,
   ENEMY,
   GROUND_Y,
   LANE_MIN_Y,
   LANE_MAX_Y,
   DEPTH_TOLERANCE,
   MAX_ACTIVE_ENEMIES,
+  MAX_WAVE_COUNT,
   SCORE_BOSS,
   SCORE_KO,
   STAGE_WIDTH,
@@ -69,6 +71,8 @@ export class BrawlScene extends Phaser.Scene {
     this.killed = 0;
     this.combo = 0;
     this.comboExpireAt = 0;
+    this.dawdleMs = 0;
+    this.moveOnNotice = false;
     this.highScore = getHighScore();
     this.newHighScore = false;
     this.runToken = 0;
@@ -358,7 +362,7 @@ export class BrawlScene extends Phaser.Scene {
   remainingUnactivated() {
     let n = 0;
     for (let i = this.waveIndex; i < this.waves.length; i++) {
-      n += Phaser.Math.Clamp(Math.round(this.waves[i].count || 1), 1, 5);
+      n += Phaser.Math.Clamp(Math.round(this.waves[i].count || 1), 1, MAX_WAVE_COUNT);
     }
     return n;
   }
@@ -406,6 +410,8 @@ export class BrawlScene extends Phaser.Scene {
     this.killed = 0;
     this.combo = 0;
     this.comboExpireAt = 0;
+    this.dawdleMs = 0;
+    this.moveOnNotice = false;
     this.highScore = getHighScore();
     this.newHighScore = false;
     this.waveIndex = 0;
@@ -518,7 +524,7 @@ export class BrawlScene extends Phaser.Scene {
   }
 
   enqueueWave(wave, waveNumber) {
-    const count = Phaser.Math.Clamp(Math.round(wave.count || 1), 1, 5);
+    const count = Phaser.Math.Clamp(Math.round(wave.count || 1), 1, MAX_WAVE_COUNT);
     const oy = [-16, 16, 0, -28, 28];
     for (let i = 0; i < count; i++) {
       // A boss wave brings out the boss punk in place of a normal punk: the
@@ -577,6 +583,7 @@ export class BrawlScene extends Phaser.Scene {
     const enemy = new Enemy(this, x, lane, spot.charId);
     enemy.waveId = spot.waveId;
     enemy.waveBoss = Boolean(spot.boss);
+    enemy.flankSide = this.flankSideFor(enemy);
     this.enemyGroup.add(enemy);
 
     // Re-assert the collision shape in case the physics group touched it.
@@ -596,13 +603,61 @@ export class BrawlScene extends Phaser.Scene {
     return true;
   }
 
+  /// One enemy at a time may swing from each side of the player, so a pair
+  /// that has surrounded the player can attack from both sides at once.
   canEnemyAttack(enemy) {
     if (this.phase !== 'playing') return false;
+    const side = this.player && enemy.x >= this.player.x ? 1 : -1;
     for (const other of this.enemies) {
-      if (other === enemy || other.state === 'dead') continue;
-      if (other.state === 'attack') return false;
+      if (other === enemy || other.state !== 'attack') continue;
+      const otherSide = this.player && other.x >= this.player.x ? 1 : -1;
+      if (otherSide === side) return false;
     }
     return true;
+  }
+
+  /// Which side of the player an enemy should flank from: the side with fewer
+  /// living enemies already assigned to it, so the pack splits either side of
+  /// the player instead of queueing up on one.
+  flankSideFor(enemy) {
+    let left = 0;
+    let right = 0;
+    for (const other of this.enemies) {
+      if (!other || other === enemy || other.isDestroyed) continue;
+      if (other.state === 'dead') continue;
+      if (other.flankSide < 0) left += 1;
+      else if (other.flankSide > 0) right += 1;
+    }
+    if (left < right) return -1;
+    if (right < left) return 1;
+    return this.player && enemy.x < this.player.x ? -1 : 1;
+  }
+
+  /// Keep the pack split either side of the player: a lone enemy fights from
+  /// the side it is already on, and when every living enemy has been assigned
+  /// the same side one of them is sent around to flank from the other.
+  rebalanceFlanks() {
+    if (!this.player) return;
+    let total = 0;
+    let left = 0;
+    let right = 0;
+    let last = null;
+    for (const enemy of this.enemies) {
+      if (!enemy || enemy.isDestroyed || enemy.state === 'dead') continue;
+      if (!enemy.flankSide) enemy.flankSide = this.flankSideFor(enemy);
+      total += 1;
+      last = enemy;
+      if (enemy.flankSide < 0) left += 1;
+      else if (enemy.flankSide > 0) right += 1;
+    }
+    if (total === 0) return;
+    if (total === 1) {
+      if (last) last.flankSide = last.x >= this.player.x ? 1 : -1;
+      return;
+    }
+    if (left === 0 || right === 0) {
+      if (last) last.flankSide = left > 0 ? 1 : -1;
+    }
   }
 
   /// Keep every live enemy inside the visible street and the walkable lane so
@@ -690,12 +745,15 @@ export class BrawlScene extends Phaser.Scene {
     this.player.update(time, delta, intent);
     this.clearActions();
 
+    this.updateDawdle(time, delta);
+
     this.activateDueWaves();
     if (this.waves.length === 0 && this.player.x >= STAGE_WIDTH - 90) {
       this.endRun('won');
       return;
     }
 
+    this.rebalanceFlanks();
     for (const enemy of this.enemies) {
       enemy.update(time, delta, this.player);
       this.keepEnemyInArena(enemy);
@@ -703,6 +761,49 @@ export class BrawlScene extends Phaser.Scene {
 
     this.updateThrows(time, delta);
     this.resolveAttacks(time);
+  }
+
+  /// With no enemies left the player is expected to move on along the street.
+  /// Hanging about brings up the MOVE ON notice, and staying still for five
+  /// seconds after the notice is fatal.
+  updateDawdle(time, delta) {
+    if (this.phase !== 'playing' || this.player.state === 'dead') return;
+    const waiting = this.aliveCount() === 0 && this.spawnQueue.length === 0;
+    const still = this.player.state === 'idle';
+    if (!waiting || !still) {
+      this.dawdleMs = 0;
+      if (this.moveOnNotice) this.setMoveOnNotice(false);
+      return;
+    }
+    this.dawdleMs += delta;
+    if (!this.moveOnNotice && this.dawdleMs >= DAWDLE.noticeMs) {
+      this.setMoveOnNotice(true);
+    }
+    if (this.moveOnNotice && this.dawdleMs >= DAWDLE.noticeMs + DAWDLE.deathMs) {
+      this.dawdleDeath(time);
+    }
+  }
+
+  /// Staying still for five seconds after the MOVE ON notice knocks the
+  /// player out.
+  dawdleDeath(time) {
+    this.dawdleMs = 0;
+    this.setMoveOnNotice(false);
+    this.player.health = 0;
+    this.player.state = 'dead';
+    this.player.stateTime = 0;
+    this.player.setVelocityX(0);
+    this.player.playFrame(this.player.animSet.ko[0]);
+    playSfx('ko');
+    haptic('impact');
+    this.emitHud();
+    this.handlePlayerKO(time);
+  }
+
+  setMoveOnNotice(show) {
+    if (this.moveOnNotice === show) return;
+    this.moveOnNotice = show;
+    this.emitHud();
   }
 
   /// The nearest enemy close enough to grab: adjacent along the street and on

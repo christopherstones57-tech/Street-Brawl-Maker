@@ -60,6 +60,7 @@ export class Enemy extends Fighter {
     this.throwDir = 1;
     this.throwHitSet = new Set();
     this.downDuration = 850;
+    this.flankSide = 0;
 
     const base = ATTACKS.enemyPunch;
     const durMul = profile.attackDurationMul || 1;
@@ -172,6 +173,54 @@ export class Enemy extends Fighter {
 
   recentlyHit(time) {
     return time - this.lastHitAt < 2600;
+  }
+
+  /// A living pack-mate standing between this enemy and the player on nearly
+  /// the same lane, so this one can hold back instead of bunching into it.
+  crowdingMate(player) {
+    const list = this.scene && this.scene.enemies;
+    if (!list) return null;
+    const dir = Math.sign(player.x - this.x) || 1;
+    let best = null;
+    let bestAhead = Infinity;
+    for (const other of list) {
+      if (!other || other === this || other.isDestroyed) continue;
+      if (
+        other.state === 'dead' ||
+        other.state === 'grabbed' ||
+        other.state === 'thrown' ||
+        other.state === 'down'
+      ) {
+        continue;
+      }
+      if (Math.abs(other.groundY - this.groundY) > 26) continue;
+      const ahead = (other.x - this.x) * dir;
+      if (ahead < 2 || ahead > 46) continue;
+      if ((player.x - other.x) * dir < -8) continue;
+      if (ahead < bestAhead) {
+        bestAhead = ahead;
+        best = other;
+      }
+    }
+    return best;
+  }
+
+  /// A lane to run around the player on: the side of the street this enemy is
+  /// already on, held a little away from the player's lane.
+  passLaneFor(player) {
+    const above = this.groundY <= player.groundY;
+    const away = above ? player.groundY - 34 : player.groundY + 34;
+    const clamped = Phaser.Math.Clamp(away, LANE_MIN_Y + 4, LANE_MAX_Y - 4);
+    if (Math.abs(clamped - player.groundY) >= 20) return clamped;
+    const other = above ? player.groundY + 34 : player.groundY - 34;
+    return Phaser.Math.Clamp(other, LANE_MIN_Y + 4, LANE_MAX_Y - 4);
+  }
+
+  /// A lane to slip to when a pack-mate blocks the way: further from the
+  /// player's lane, staying inside the street.
+  freeLaneFor(player) {
+    const away = this.groundY >= player.groundY ? 24 : -24;
+    return Phaser.Math.Clamp(this.groundY + away, LANE_MIN_Y + 4, LANE_MAX_Y - 4);
   }
 
   beginRetreat(time, player, duration) {
@@ -357,13 +406,33 @@ export class Enemy extends Fighter {
       return;
     }
 
-    const inRangeX = dist <= this.profile.attackRangeX;
+    // Surrounding: the scene hands every enemy a side of the player to flank
+    // from, so the pack splits either side of the player. An enemy on the
+    // wrong side runs around the player on another lane before turning in.
+    const mySide = this.x >= player.x ? 1 : -1;
+    const wantSide = this.flankSide || mySide;
+    const wrongSide = mySide !== wantSide;
+    const inRangeX = !wrongSide && dist <= this.profile.attackRangeX;
     const inRangeY = laneGap <= this.profile.attackLaneRange;
 
     if (!inRangeX || !inRangeY) {
       let vx = 0;
-      if (dist > 46) {
+      let laneTargetY = player.groundY;
+      if (wrongSide) {
+        // Run around to the assigned side, held out on a lane of its own so
+        // the pack does not pile onto the player on the way past.
+        const standoff = this.profile.attackRangeX * 0.7;
+        const targetX = player.x + wantSide * standoff;
+        vx = Math.sign(targetX - this.x) * this.profile.speed * 1.1;
+        laneTargetY = this.passLaneFor(player);
+      } else if (dist > 46) {
         vx = Math.sign(dx) * this.profile.speed;
+        // Give a pack-mate standing in the way some room: hold back and slip
+        // to another lane instead of bunching up behind it.
+        if (this.crowdingMate(player)) {
+          vx = 0;
+          laneTargetY = this.freeLaneFor(player);
+        }
       } else if (dist < 34) {
         vx = -Math.sign(dx) * this.profile.speed * 0.6;
       }
@@ -409,10 +478,14 @@ export class Enemy extends Fighter {
           }
         }
       }
-      if (!this.avoidObstacle && laneGap > 4) {
-        const stepY =
-          Math.sign(dy) * Math.min(laneGap, this.profile.depthSpeed * (delta / 1000));
-        movedY = this.moveLane(stepY) || movedY;
+      if (!this.avoidObstacle) {
+        const laneDelta = laneTargetY - this.groundY;
+        if (Math.abs(laneDelta) > 4) {
+          const stepY =
+            Math.sign(laneDelta) *
+            Math.min(Math.abs(laneDelta), this.profile.depthSpeed * (delta / 1000));
+          movedY = this.moveLane(stepY) || movedY;
+        }
       }
       this.setVelocityX(vx);
 

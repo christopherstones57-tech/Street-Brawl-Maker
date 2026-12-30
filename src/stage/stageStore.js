@@ -8,7 +8,8 @@ import {
   STAGE_WIDTH,
   GROUND_Y,
   LANE_MIN_Y,
-  LANE_MAX_Y
+  LANE_MAX_Y,
+  MAX_WAVE_COUNT
 } from '../combat.js';
 import { propStore } from '../props/propStore.js';
 import { BUILDING_PROP_IDS, ROADSIDE_PROP_IDS } from '../art/propArt.js';
@@ -112,11 +113,11 @@ function createDefaultStage() {
       solid: true
     });
   };
-  addSolid('trash-can', 840, 98);
-  addSolid('parked-car', 1560, 176);
-  addSolid('trash-can', 2280, 174);
+  addSolid('trash-can', 2500, 98);
+  addSolid('parked-car', 4700, 176);
+  addSolid('trash-can', 6900, 174);
 
-  const waveX = [400, 900, 1420, 1940, 2460];
+  const waveX = [400, 2200, 4000, 5800, 7600];
   for (let k = 0; k < waveX.length; k++) {
     stage.waves.push({
       id: `wave-${k + 1}`,
@@ -250,7 +251,7 @@ export const stageStore = {
           LANE_MIN_Y,
           Math.min(LANE_MAX_Y, Math.round(finiteNumber(item.y, GROUND_Y)))
         ),
-        count: Math.max(1, Math.min(5, Math.round(finiteNumber(item.count, 1)))),
+        count: Math.max(1, Math.min(MAX_WAVE_COUNT, Math.round(finiteNumber(item.count, 1)))),
         boss: Boolean(item.boss)
       });
     }

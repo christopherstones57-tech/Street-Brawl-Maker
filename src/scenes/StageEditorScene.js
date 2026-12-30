@@ -4,7 +4,7 @@
 // (clear, rain, storm, snow, fog). The preview is drawn on a canvas so it
 // matches the game rendering; PLAYTEST launches the brawl with the stage.
 
-import { STAGE_WIDTH, LANE_MIN_Y, LANE_MAX_Y } from '../combat.js';
+import { STAGE_WIDTH, GROUND_Y, LANE_MIN_Y, LANE_MAX_Y, MAX_WAVE_COUNT } from '../combat.js';
 import { buildBuiltinProps } from '../art/propArt.js';
 import { propStore } from '../props/propStore.js';
 import { renderPropCanvas } from '../props/propRenderer.js';
@@ -98,6 +98,8 @@ export class StageEditorScene extends Phaser.Scene {
     this.drag = null;
     this.overviewDrag = null;
     this.hoverWorld = null;
+    this.undoStack = [];
+    this.uiUndoBtn = null;
     this.viewDirty = true;
     this.lastDraw = -999;
     this.propsPageSize = 8;
@@ -391,11 +393,13 @@ export class StageEditorScene extends Phaser.Scene {
     back.rect.setStrokeStyle(2, COL.gold, 0.9);
     back.text.setColor('#fde68a');
 
-    this.makeText(66, topH / 2, 'STAGE EDITOR', {
-      fontStyle: 'bold',
-      fontSize: '12px',
-      color: '#fde68a'
-    }).setOrigin(0, 0.5);
+    if (w >= 360) {
+      this.makeText(66, topH / 2, w >= 480 ? 'STAGE EDITOR' : 'STAGE', {
+        fontStyle: 'bold',
+        fontSize: '12px',
+        color: '#fde68a'
+      }).setOrigin(0, 0.5);
+    }
 
     const playW = 88;
     const playX = w - 6 - playW;
@@ -412,16 +416,101 @@ export class StageEditorScene extends Phaser.Scene {
     play.rect.setStrokeStyle(2, COL.greenStroke, 1);
     play.text.setColor('#dcfce7');
 
+    // Clear the whole level (everything but the road) and undo the last edit.
+    const clearW = 78;
+    const undoW = 52;
+    const clearX = playX - 6 - clearW;
+    const undoX = clearX - 4 - undoW;
+    const clearBtn = this.addButton(
+      clearX,
+      6,
+      clearW,
+      32,
+      'CLEAR LEVEL',
+      () => this.clearLevel(),
+      8
+    );
+    clearBtn.rect.setFillStyle(0x2b1418, 1);
+    clearBtn.rect.setStrokeStyle(1, 0xfb7185, 0.9);
+    clearBtn.text.setColor('#fecdd3');
+    this.uiUndoBtn = this.addButton(undoX, 6, undoW, 32, 'UNDO', () => this.undoLastEdit(), 9);
+    this.refreshUndoButton();
+
     if (w >= 720) {
       const stage = stageStore.stage;
       const info = this.makeText(
-        playX - 10,
+        undoX - 10,
         topH / 2,
         `${stage.weather.toUpperCase()} | ${stage.layers.length} LAYERS | ${stage.props.length} PROPS | ${stage.waves.length} WAVES`,
         { fontStyle: 'bold', fontSize: '10px', color: '#94a3b8' }
       ).setOrigin(1, 0.5);
       this.root.add(info);
     }
+  }
+
+  // ------------------------------------------------------------ undo + clear
+
+  /// Remember the stage as it is now so UNDO can come back to it.
+  pushUndo() {
+    if (!this.undoStack) this.undoStack = [];
+    this.undoStack.push(JSON.parse(JSON.stringify(stageStore.stage)));
+    if (this.undoStack.length > 25) this.undoStack.shift();
+    this.refreshUndoButton();
+  }
+
+  refreshUndoButton() {
+    const btn = this.uiUndoBtn;
+    if (!btn) return;
+    const can = this.undoStack && this.undoStack.length > 0;
+    btn.rect.setFillStyle(can ? COL.btnActive : COL.btn, 1);
+    btn.rect.setStrokeStyle(can ? 2 : 1, can ? COL.gold : COL.border, 1);
+    btn.text.setColor(can ? '#fde68a' : '#64748b');
+  }
+
+  /// Put the stage back the way it was before the last edit.
+  undoLastEdit() {
+    if (!this.undoStack || this.undoStack.length === 0) return;
+    const snapshot = this.undoStack.pop();
+    if (!stageStore.restore(snapshot)) return;
+    const stage = stageStore.stage;
+    if (this.selection && this.selection.type === 'prop' && !this.selectedProp()) {
+      this.selection = null;
+    }
+    if (this.selection && this.selection.type === 'wave' && !this.selectedWave()) {
+      this.selection = null;
+    }
+    if (!stage.layers.some((l) => l.id === this.selectedLayerId)) {
+      this.selectedLayerId = stage.layers[0] ? stage.layers[0].id : null;
+    }
+    this.stopInteraction();
+    haptic('tick');
+    playSfx('click');
+    this.rebuildPanel();
+    this.refreshUndoButton();
+    this.viewDirty = true;
+    this.markDirty();
+  }
+
+  /// Clear the whole level apart from the road: no placed props, waves or
+  /// background layers, the start back at its default spot and clear weather.
+  clearLevel() {
+    this.pushUndo();
+    const stage = stageStore.stage;
+    stage.props = [];
+    stage.waves = [];
+    stage.layers = [];
+    stage.weather = 'clear';
+    stage.start = { x: 220, y: GROUND_Y };
+    this.selection = null;
+    this.selectedLayerId = null;
+    this.tool = 'move';
+    this.panX = 0;
+    this.stopInteraction();
+    haptic('impact');
+    playSfx('click');
+    this.rebuildPanel();
+    this.viewDirty = true;
+    this.markDirty();
   }
 
   setTab(tab) {
@@ -666,6 +755,7 @@ export class StageEditorScene extends Phaser.Scene {
   adjustPropScale(delta) {
     const item = this.selectedProp();
     if (!item) return;
+    this.pushUndo();
     item.scale = clamp(Math.round(((item.scale || 1) + delta) * 100) / 100, 0.5, 6);
     haptic('tick');
     this.rebuildPanel();
@@ -675,6 +765,7 @@ export class StageEditorScene extends Phaser.Scene {
   adjustPropDepth(delta) {
     const item = this.selectedProp();
     if (!item) return;
+    this.pushUndo();
     item.depth = clamp(Math.round((item.depth || 0) + delta), -140, 40);
     haptic('tick');
     this.rebuildPanel();
@@ -684,6 +775,7 @@ export class StageEditorScene extends Phaser.Scene {
   togglePropSolid() {
     const item = this.selectedProp();
     if (!item) return;
+    this.pushUndo();
     item.solid = !item.solid;
     if (item.solid) {
       item.y = clamp(Math.round(item.y), LANE_MIN_Y + 4, LANE_MAX_Y - 4);
@@ -698,6 +790,7 @@ export class StageEditorScene extends Phaser.Scene {
 
   deleteSelectedProp() {
     if (!this.selection || this.selection.type !== 'prop') return;
+    this.pushUndo();
     stageStore.stage.props = stageStore.stage.props.filter(
       (p) => p.id !== this.selection.id
     );
@@ -817,6 +910,7 @@ export class StageEditorScene extends Phaser.Scene {
 
   addLayer(kind) {
     const stage = stageStore.stage;
+    this.pushUndo();
     const def = stageStore.layerDefaults(kind);
     const sameKind = stage.layers.filter((l) => l.kind === kind).length;
     const layer = {
@@ -838,6 +932,7 @@ export class StageEditorScene extends Phaser.Scene {
   adjustLayerParallax(delta) {
     const layer = stageStore.stage.layers.find((l) => l.id === this.selectedLayerId);
     if (!layer) return;
+    this.pushUndo();
     layer.parallax = clamp(Math.round((layer.parallax + delta) * 100) / 100, 0, 1.5);
     haptic('tick');
     this.rebuildPanel();
@@ -847,6 +942,7 @@ export class StageEditorScene extends Phaser.Scene {
   adjustLayerDepth(delta) {
     const layer = stageStore.stage.layers.find((l) => l.id === this.selectedLayerId);
     if (!layer) return;
+    this.pushUndo();
     layer.depth = clamp(Math.round(layer.depth + delta), -160, -35);
     haptic('tick');
     this.rebuildPanel();
@@ -855,6 +951,7 @@ export class StageEditorScene extends Phaser.Scene {
 
   deleteSelectedLayer() {
     const stage = stageStore.stage;
+    this.pushUndo();
     stage.layers = stage.layers.filter((l) => l.id !== this.selectedLayerId);
     this.selectedLayerId = stage.layers[0] ? stage.layers[0].id : null;
     this.layerPage = 0;
@@ -1040,7 +1137,8 @@ export class StageEditorScene extends Phaser.Scene {
   adjustWaveCount(delta) {
     const wave = this.selectedWave();
     if (!wave) return;
-    wave.count = clamp((wave.count || 1) + delta, 1, 5);
+    this.pushUndo();
+    wave.count = clamp((wave.count || 1) + delta, 1, MAX_WAVE_COUNT);
     haptic('tick');
     this.rebuildPanel();
     this.viewDirty = true;
@@ -1051,6 +1149,7 @@ export class StageEditorScene extends Phaser.Scene {
   toggleBossWave() {
     const wave = this.selectedWave();
     if (!wave) return;
+    this.pushUndo();
     wave.boss = !wave.boss;
     haptic('tick');
     this.rebuildPanel();
@@ -1060,6 +1159,7 @@ export class StageEditorScene extends Phaser.Scene {
   deleteSelectedWave() {
     const wave = this.selectedWave();
     if (!wave) return;
+    this.pushUndo();
     stageStore.stage.waves = stageStore.stage.waves.filter((w) => w.id !== wave.id);
     this.selection = null;
     this.wavePage = 0;
@@ -1124,7 +1224,10 @@ export class StageEditorScene extends Phaser.Scene {
   }
 
   setWeather(id) {
-    stageStore.stage.weather = weatherDef(id).id;
+    const next = weatherDef(id).id;
+    if (stageStore.stage.weather === next) return;
+    this.pushUndo();
+    stageStore.stage.weather = next;
     haptic('tick');
     this.rebuildPanel();
     this.viewDirty = true;
@@ -1500,6 +1603,7 @@ export class StageEditorScene extends Phaser.Scene {
   placeProp(wx, wy) {
     const prop = propStore.get(this.selectedPropId);
     if (!prop) return;
+    this.pushUndo();
     const stage = stageStore.stage;
     const item = {
       id: stageStore.newId('prop'),
@@ -1520,6 +1624,7 @@ export class StageEditorScene extends Phaser.Scene {
   }
 
   placeWave(wx, wy) {
+    this.pushUndo();
     const stage = stageStore.stage;
     const wave = {
       id: stageStore.newId('wave'),
@@ -1539,6 +1644,7 @@ export class StageEditorScene extends Phaser.Scene {
   }
 
   placeStart(wx, wy) {
+    this.pushUndo();
     const stage = stageStore.stage;
     stage.start = {
       x: clamp(Math.round(wx), 40, stage.width - 40),
@@ -1640,6 +1746,12 @@ export class StageEditorScene extends Phaser.Scene {
         );
         this.markDirty();
         return;
+      }
+      // The first movement of a drag is the moment to remember the stage, so
+      // the whole drag is undone in one step.
+      if (!this.drag.undoSaved) {
+        this.drag.undoSaved = true;
+        this.pushUndo();
       }
       const world = this.screenToWorld(pointer.x, pointer.y);
       const stage = stageStore.stage;

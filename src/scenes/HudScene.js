@@ -122,6 +122,9 @@ export class HudScene extends Phaser.Scene {
 
   update(time) {
     if (this.weatherFx) this.weatherFx.update(time || 0);
+    if (this.moveOnText && this.moveOnText.visible) {
+      this.moveOnText.setAlpha(0.55 + 0.45 * Math.abs(Math.sin((time || 0) * 0.008)));
+    }
     const pad = readGamepad();
     if (!pad) {
       this.padPrev = {};
@@ -345,6 +348,18 @@ export class HudScene extends Phaser.Scene {
       .setOrigin(0.5, 0)
       .setVisible(false);
     this.root.add(this.comboText);
+
+    // MOVE ON notice: shown while the player hangs about with no enemies left.
+    this.moveOnText = this.makeText(width / 2, this.layout.height * 0.3, 'MOVE ON!', {
+      fontStyle: 'bold',
+      fontSize: `${Phaser.Math.Clamp(Math.floor(width * 0.11), 28, 48)}px`,
+      color: '#fde047',
+      stroke: '#7f1d1d',
+      strokeThickness: 8
+    })
+      .setOrigin(0.5)
+      .setVisible(false);
+    this.root.add(this.moveOnText);
   }
 
   buildKeyLegend() {
@@ -757,6 +772,10 @@ export class HudScene extends Phaser.Scene {
         this.bossBarFill.displayWidth = Math.max(2, this.bossBarMaxW * bossRatio);
         this.bossBarFill.setFillStyle(bossRatio > 0.35 ? 0xef4444 : 0xf59e0b, 1);
       }
+    }
+
+    if (this.moveOnText) {
+      this.moveOnText.setVisible(b.phase === 'playing' && Boolean(b.moveOnNotice));
     }
 
     if (this.comboText) {

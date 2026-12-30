@@ -4,7 +4,7 @@
 
 import { characterStore } from './characters/characterStore.js';
 
-export const STAGE_WIDTH = 3200;
+export const STAGE_WIDTH = 9600;
 
 // The walkable street plane. Fighters move left/right along x and up/down
 // across the lane between LANE_MIN_Y (near the houses) and LANE_MAX_Y (toward
@@ -48,7 +48,8 @@ export const ENEMY = {
   bodyHeight: 22
 };
 
-export const WAVE_SIZE = 5;
+export const MAX_WAVE_COUNT = 10;
+export const WAVE_SIZE = MAX_WAVE_COUNT;
 export const MAX_ACTIVE_ENEMIES = 2;
 
 export const ATTACKS = {
@@ -107,6 +108,14 @@ export const SCORE_KO = 300;
 // Defeating the boss of a boss wave clears the rest of its wave and pays this
 // large score bonus on top of the knockout score.
 export const SCORE_BOSS = 2000;
+
+// With no enemies left the player is expected to move on: hanging about
+// raises the MOVE ON notice, and staying still for five seconds after it is
+// fatal.
+export const DAWDLE = {
+  noticeMs: 8000,
+  deathMs: 5000
+};
 
 // Combo counter: hits chained inside the window keep the counter rising, and
 // chains of three or more earn a small extra score bonus per hit.
