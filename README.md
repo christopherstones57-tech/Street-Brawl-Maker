@@ -1,6 +1,6 @@
 # Street Brawl Maker
 
-Version 0.9.0
+Version 0.10.0
 
 A 2D side-scrolling beat 'em up with built-in character, prop and stage editors plus dynamic weather. Play as Rex against sixteen enemy types and five bosses, draw and recolour the smooth vector-painted fighters, edit the roadside buildings and street furniture, import PNG sprites or whole sprite sheets, create your own enemies, or build your own scrolling stage with parallax layers, placed props, solid obstacles, enemy waves and weather, then playtest it straight away.
 
@@ -28,7 +28,8 @@ Everything runs client-side with no build step: plain HTML, CSS, ES modules and 
 - **Preview loop with onion skinning** — the preview panel loops the character's frames and can show a translucent ghost of the previous frame (Onion On/Off) to line up animation poses.
 - **Draggable attack shapes** — the Punch, Kick, Fly Kick and Special frames have editable hitbox and hurtbox rectangles. Switch to Shapes mode, choose Hitbox or Hurtbox, drag a box to move it and drag its corner handle to resize it. Play mode reads the current shapes on every hit.
 - **Create new enemies** — tap **+ NEW ENEMY** in the character editor to add a new enemy character (a copy of the selected sheet) to the roster, ready to repaint, recolour or import over, and ready to appear in the brawl.
-- **Import sprites and sprite sheets** — **IMPORT SPRITE** puts a single PNG into the selected frame, fitted and bottom-aligned (reusing or adding palette colours). **IMPORT SHEET** opens a grid preview with column and row steppers and imports all cells at once into the character's sixteen frames.
+- **Restore default characters** — the **RESTORE DEFAULTS** button in the CHARACTERS roster puts every built-in character (Rex, the sixteen enemies and the five bosses) back to the sheet, palette, attack boxes and frame count it ships with. Characters created or imported in the editor are kept.
+- **Import sprites and sprite sheets** — **IMPORT SPRITE** puts a single PNG into the selected frame, fitted and bottom-aligned (reusing or adding palette colours). **IMPORT SHEET** opens a grid preview with column and row steppers and imports all cells at once into the character's sixteen frames; the dialog also lists the animation order the cells fill (F0 Idle A, F1 Idle B, F2 Walk A … F15 Hurt) so a sheet can be laid out to match.
 - **Arrange frames** — tap **ARRANGE**, then tap any two frames to swap them, so imported sprites and sprite-sheet cells can be moved into the right animation slots.
 - **Street prop library** — open **Prop Editor** from the title or end screen (or press B). It ships with pixel-art brick houses, a corner store, hotel, arcade, office, fire hydrants, telephone boxes, streetlights, benches, trash cans, parked cars, street trees and street signs. The buildings and curb-side props dress the brawl street, so edits to them show up when you return to the game.
 - **Prop editor** — paint, erase, flood fill and pick colours on any prop with the same 1px/2px/4px brushes, then recolour it through its 256-slot palette and RGB sliders. The library pages through every built-in and imported prop with thumbnails.
@@ -86,6 +87,6 @@ assets/icon.png                App icon
 ## Builds
 
 - **Browser / HTML5:** zip `index.html`, `game.json`, `src/`, `styles/`, `vendor/` and `assets/` (with `index.html` at the root) and upload as an HTML5 build.
-- **Windows `.exe`:** a small Tauri (WebView2) wrapper in `desktop/`. GitHub Actions syncs the wrapper's version from `game.json` (`scripts/sync-version.mjs`), builds a standalone `Street-Brawl-Maker-Windows.exe` (checked to carry the same version as `game.json`) and publishes it alongside `Street-Brawl-Maker-HTML5.zip` on the `dist` branch and to the GitHub release for version `0.9.0`.
+- **Windows `.exe`:** a small Tauri (WebView2) wrapper in `desktop/`. GitHub Actions syncs the wrapper's version from `game.json` (`scripts/sync-version.mjs`), builds a standalone `Street-Brawl-Maker-Windows.exe` (checked to carry the same version as `game.json`) and publishes it alongside `Street-Brawl-Maker-HTML5.zip` on the `dist` branch and to the GitHub release for version `0.10.0`.
 
 To build the Windows exe locally, copy `index.html`, `game.json`, `src/`, `styles/`, `vendor/` and `assets/` into `desktop/app/`, run `npx tauri icon ../assets/icon.png` from `desktop/`, then `npm install` and `npm run build`; the exe lands in `desktop/src-tauri/target/release/`.

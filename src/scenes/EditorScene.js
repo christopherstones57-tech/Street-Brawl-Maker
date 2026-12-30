@@ -3,7 +3,8 @@
 // hit/hurt boxes. A roster picker switches between the player, the sixteen
 // enemies, the five bosses and any characters made or imported here. New
 // enemies can be created, single sprites or whole sprite sheets can be
-// imported into the sheet and frames can be rearranged by swapping them.
+// imported into the sheet, frames can be rearranged by swapping them and the
+// built-in cast can be restored to the art it shipped with.
 
 import {
   characterStore,
@@ -1054,6 +1055,19 @@ export class EditorScene extends Phaser.Scene {
     this.selectCharacter(id);
   }
 
+  /// Put every built-in character back to the art, palette and attack boxes it
+  /// shipped with, undoing edits and imports made to it. Characters created or
+  /// imported in the editor are kept as they are.
+  restoreDefaultCharacters() {
+    const count = characterStore.restoreDefaultBuiltins();
+    this.swapSource = null;
+    this.stopInteraction();
+    playSfx('special');
+    haptic('impact');
+    this.buildUI();
+    this.showToast(`${count} DEFAULT CHARACTERS RESTORED`);
+  }
+
   roleTag(char) {
     if (!characterStore.isBuiltin(char.id)) return 'CUSTOM';
     if (char.role === 'player') return 'PLAYER';
@@ -1183,8 +1197,27 @@ export class EditorScene extends Phaser.Scene {
       this.rosterPage += 1;
       this.buildUI();
     }, 13);
+
+    // Undo every edit to the built-in cast: the roster redraws with the
+    // restored art as soon as it is tapped.
+    const pageRowX = px + 14 + 34 + 6;
+    const restoreW = 118;
+    const restoreX = px + panelW - 14 - 34 - 6 - restoreW;
+    const restoreBtn = this.addModalButton(
+      modal,
+      restoreX,
+      pageY,
+      restoreW,
+      28,
+      'RESTORE DEFAULTS',
+      () => this.restoreDefaultCharacters(),
+      8
+    );
+    restoreBtn.rect.setStrokeStyle(1, COL.gold, 0.85);
+    restoreBtn.text.setColor('#fde68a');
+
     const pageText = this.makeText(
-      px + panelW / 2,
+      Math.round((pageRowX + restoreX) / 2),
       pageY + 14,
       `PAGE ${this.rosterPage + 1}/${totalPages}`,
       { fontStyle: 'bold', fontSize: '10px', color: '#94a3b8' }
@@ -1494,19 +1527,30 @@ export class EditorScene extends Phaser.Scene {
     const hint = this.makeText(
       px + 14,
       py + 48,
-      'Set the grid so it lines up with the sprites, then import the cells row by row into this character\'s frames.',
+      'Line the grid up with the sprites. Cells fill the frames left to right, top to bottom, in the order listed below.',
       { fontSize: '9px', color: '#94a3b8', wordWrap: { width: panelW - 28 }, lineSpacing: 2 }
     ).setOrigin(0, 0.5);
     modal.add(hint);
 
+    const importChar = characterStore.get(this.selectedCharId);
+    const limit = importChar ? importChar.frameCount : FRAME_COUNT;
+    const total = st.cols * st.rows;
+    const count = Math.min(limit, total);
+
     const applyY = py + panelH - 44;
     const stepperY = applyY - 40;
     const readoutY = stepperY - 16;
+    // Legend between the sheet preview and the readout naming the animation
+    // every imported cell lands on, so a sheet can be arranged to suit it.
+    const legendRowH = 12;
+    const legendRows = Math.max(1, Math.ceil(count / 4));
+    const legendH = 18 + legendRows * legendRowH;
+    const legendTop = readoutY - 12 - legendH;
     const previewBox = {
       x: px + 12,
       y: py + 66,
       w: panelW - 24,
-      h: Math.max(60, readoutY - 12 - (py + 66))
+      h: Math.max(60, legendTop - 8 - (py + 66))
     };
     const previewBg = this.add
       .rectangle(
@@ -1546,10 +1590,38 @@ export class EditorScene extends Phaser.Scene {
     grid.strokeRect(imgX, imgY, dispW, dispH);
     modal.add(grid);
 
-    const importChar = characterStore.get(this.selectedCharId);
-    const limit = importChar ? importChar.frameCount : FRAME_COUNT;
-    const count = Math.min(limit, st.cols * st.rows);
-    const total = st.cols * st.rows;
+    modal.add(
+      this.add
+        .rectangle(px + panelW / 2, legendTop + legendH / 2, panelW - 24, legendH, 0x0c1320, 1)
+        .setStrokeStyle(1, COL.border, 1)
+    );
+    modal.add(
+      this.makeText(px + 20, legendTop + 10, 'ANIMATION ORDER - CELLS FILL THESE FRAMES', {
+        fontStyle: 'bold',
+        fontSize: '8px',
+        color: '#fde68a'
+      }).setOrigin(0, 0.5)
+    );
+    const orderCols = 4;
+    const orderW = (panelW - 24 - 16) / orderCols;
+    for (let slot = 0; slot < count; slot++) {
+      const role = FRAME_ROLES[slot];
+      const col = slot % orderCols;
+      const row = Math.floor(slot / orderCols);
+      modal.add(
+        this.makeText(
+          px + 20 + col * orderW,
+          legendTop + 18 + row * legendRowH + legendRowH / 2,
+          `F${slot} ${role ? role.label : ''}`,
+          {
+            fontStyle: 'bold',
+            fontSize: '8px',
+            color: ATTACK_BY_SLOT[slot] ? '#fca5a5' : '#cbd5e1'
+          }
+        ).setOrigin(0, 0.5)
+      );
+    }
+
     const readout = this.makeText(
       px + panelW / 2,
       readoutY,

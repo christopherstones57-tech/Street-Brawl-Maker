@@ -431,6 +431,19 @@ export const characterStore = {
     return template.hash === characterFingerprint(char);
   },
 
+  /// Put every built-in character back to the sheet, palette, shapes, name and
+  /// frame count it shipped with, undoing anything done to it in the editor.
+  /// Characters made or imported in the editor are left as they are. Returns
+  /// how many built-in characters were restored.
+  restoreDefaultBuiltins() {
+    let count = 0;
+    for (const [id, template] of builtinTemplates) {
+      characters.set(id, makeCharacter(id, template.name, template, template.role));
+      count += 1;
+    }
+    return count;
+  },
+
   /// Replace the stored characters with saved entries (pixels and palette
   /// already decoded). Built-in characters missing from the list are rebuilt
   /// from the current templates so the cast is always complete and in roster
