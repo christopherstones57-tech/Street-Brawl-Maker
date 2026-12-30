@@ -37,9 +37,17 @@ const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
 const PAGE_SIZE = 32;
 const PALETTE_PAGES = PALETTE_SIZE / PAGE_SIZE;
 
-const PREVIEW_SEQUENCE = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
 const PREVIEW_STEP_MS = 150;
 const TOOLS_H = 68;
+
+function previewSeqFor(char) {
+  const count = char
+    ? Math.max(1, Math.min(FRAME_COUNT, Math.round(Number(char.frameCount)) || FRAME_COUNT))
+    : FRAME_COUNT;
+  const seq = [];
+  for (let i = 0; i < count; i++) seq.push(i);
+  return seq;
+}
 
 const COL = {
   bg: 0x0b111d,
@@ -93,7 +101,8 @@ export class EditorScene extends Phaser.Scene {
     this.swapSource = null;
     this.sheetPending = null;
     this.ui = {};
-    this.previewSeq = PREVIEW_SEQUENCE;
+    this.frameInput = null;
+    this.previewSeq = previewSeqFor(characterStore.get(this.selectedCharId));
     this.previewClock = 0;
     this.previewStep = 0;
     this.previewOffset = 0;
@@ -130,6 +139,10 @@ export class EditorScene extends Phaser.Scene {
     this.input.off('pointerupoutside', this.onScenePointerUp, this);
     this.input.keyboard.off('keydown-ESC', this.onEscape, this);
     this.scale.off('resize', this.onResize, this);
+    if (this.frameInput && this.frameInput.parentNode) {
+      this.frameInput.parentNode.removeChild(this.frameInput);
+    }
+    this.frameInput = null;
     if (this.importInput && this.importInput.parentNode) {
       this.importInput.parentNode.removeChild(this.importInput);
     }
@@ -146,6 +159,7 @@ export class EditorScene extends Phaser.Scene {
   }
 
   onEscape() {
+    if (this.frameInput) return;
     this.finishEditor();
   }
 
@@ -298,6 +312,20 @@ export class EditorScene extends Phaser.Scene {
     this.destroyRoot();
     this.removeEditorTextures();
 
+    const activeChar = characterStore.get(this.selectedCharId);
+    this.previewSeq = previewSeqFor(activeChar);
+    if (activeChar) {
+      this.selectedFrame = Phaser.Math.Clamp(
+        this.selectedFrame,
+        0,
+        Math.max(0, activeChar.frameCount - 1)
+      );
+    }
+    if (this.previewStep >= this.previewSeq.length) {
+      this.previewStep = 0;
+      this.previewOffset = 0;
+    }
+
     this.root = this.add.container(0, 0).setDepth(10);
     this.ui = {
       thumbs: [],
@@ -350,9 +378,42 @@ export class EditorScene extends Phaser.Scene {
     const prevBtn = this.addButton(60, 6, arrowW, 32, '<', () => this.cycleCharacter(-1), 13);
     const nextX = controlsRight - arrowW;
     const nextBtn = this.addButton(nextX, 6, arrowW, 32, '>', () => this.cycleCharacter(1), 13);
-    const nameX = 60 + arrowW + 4;
-    const nameW = Math.max(64, nextX - 4 - nameX);
+
+    // Per-character frame count: [ - ] [ count ] [ + ], tap the count to type it.
+    const stepBtnW = 22;
+    const stepValW = 34;
+    const stepperW = stepBtnW * 2 + stepValW + 4;
+    const stepX = nextX - 6 - stepperW;
     const char = characterStore.get(this.selectedCharId);
+    const frameCount = char ? char.frameCount : FRAME_COUNT;
+    const minusBtn = this.addButton(stepX, 6, stepBtnW, 32, '-', () => this.stepFrameCount(-1), 13);
+    const valBtn = this.addButton(
+      stepX + stepBtnW + 2,
+      6,
+      stepValW,
+      32,
+      `${frameCount}`,
+      () => this.openFrameCountInput(),
+      12
+    );
+    valBtn.rect.setFillStyle(0x1b2740, 1);
+    valBtn.rect.setStrokeStyle(1, COL.borderLight, 1);
+    valBtn.text.setColor('#fde68a');
+    const plusBtn = this.addButton(
+      stepX + stepBtnW + 2 + stepValW + 2,
+      6,
+      stepBtnW,
+      32,
+      '+',
+      () => this.stepFrameCount(1),
+      13
+    );
+    this.ui.frameMinusBtn = minusBtn;
+    this.ui.frameValBtn = valBtn;
+    this.ui.framePlusBtn = plusBtn;
+
+    const nameX = 60 + arrowW + 4;
+    const nameW = Math.max(48, stepX - 4 - nameX);
     const label = char ? char.name : 'CHARACTER';
     const shortLabel = label.length > 12 ? label.slice(0, 12) : label;
     const nameBtn = this.addButton(nameX, 6, nameW, 32, shortLabel, () => this.openRoster(), 11);
@@ -363,9 +424,9 @@ export class EditorScene extends Phaser.Scene {
     this.ui.charPrevBtn = prevBtn;
     this.ui.charNextBtn = nextBtn;
 
-    let info = '256x512 | 16F';
-    if (w >= 720) info = '256x512 SHEET | 4x4 GRID | 16 FRAMES';
-    else if (w >= 520) info = 'EDITOR | 256x512 | 16F';
+    let info = '256x512 | 4x4';
+    if (w >= 720) info = '256x512 SHEET | 4x4 GRID';
+    else if (w >= 520) info = 'EDITOR | 256x512';
     if (infoReserve > 0 || w >= 520) {
       const roleLabel = char
         ? char.role === 'player'
@@ -381,6 +442,101 @@ export class EditorScene extends Phaser.Scene {
       }).setOrigin(1, 0.5);
       this.root.add(infoText);
     }
+  }
+
+  stepFrameCount(delta) {
+    const char = characterStore.get(this.selectedCharId);
+    if (!char) return;
+    this.setFrameCount(char.frameCount + delta);
+  }
+
+  setFrameCount(value) {
+    const char = characterStore.get(this.selectedCharId);
+    if (!char) return;
+    if (value === '' || value === null || value === undefined) return;
+    const n = Math.round(Number(value));
+    if (!Number.isFinite(n)) return;
+    const next = Phaser.Math.Clamp(n, 1, FRAME_COUNT);
+    if (next === char.frameCount) return;
+    char.frameCount = next;
+    if (this.selectedFrame >= next) this.selectedFrame = next - 1;
+    if (this.mode === 'shapes' && !ATTACK_BY_SLOT[this.selectedFrame]) this.mode = 'pixels';
+    if (this.arrangeMode && this.swapSource !== null && this.swapSource >= next) {
+      this.swapSource = null;
+    }
+    this.previewSeq = previewSeqFor(char);
+    if (this.previewStep >= this.previewSeq.length) {
+      this.previewStep = 0;
+      this.previewOffset = 0;
+    }
+    this.stopInteraction();
+    haptic('tick');
+    this.buildUI();
+    this.showToast(`${char.name} USES ${next} FRAME${next === 1 ? '' : 'S'}`);
+  }
+
+  /// Open a native number field over the frame-count button so the count can
+  /// be typed directly (1 to 16) instead of only stepped.
+  openFrameCountInput() {
+    if (this.frameInput) return;
+    const btn = this.ui.frameValBtn;
+    const char = characterStore.get(this.selectedCharId);
+    if (!btn || !char) return;
+    const canvas = this.game.canvas;
+    const rect = canvas.getBoundingClientRect();
+    const sx = rect.width / Math.max(1, this.scale.width);
+    const sy = rect.height / Math.max(1, this.scale.height);
+
+    const input = document.createElement('input');
+    input.type = 'number';
+    input.min = '1';
+    input.max = String(FRAME_COUNT);
+    input.inputMode = 'numeric';
+    input.value = String(char.frameCount);
+    input.style.position = 'fixed';
+    input.style.left = `${Math.round(rect.left + (btn.x - 10) * sx)}px`;
+    input.style.top = `${Math.round(rect.top + (btn.y - 2) * sy)}px`;
+    input.style.width = `${Math.round((btn.w + 20) * sx)}px`;
+    input.style.height = `${Math.round((btn.h + 4) * sy)}px`;
+    input.style.zIndex = '9999';
+    input.style.background = '#0b1320';
+    input.style.color = '#fde68a';
+    input.style.border = '2px solid #f2c14e';
+    input.style.borderRadius = '6px';
+    input.style.textAlign = 'center';
+    input.style.fontWeight = 'bold';
+    input.style.fontSize = `${Math.round(14 * sy)}px`;
+    input.style.outline = 'none';
+    input.style.boxSizing = 'border-box';
+    document.body.appendChild(input);
+    this.frameInput = input;
+
+    let done = false;
+    const finish = (apply) => {
+      if (done) return;
+      done = true;
+      const raw = input.value;
+      if (input.parentNode) input.parentNode.removeChild(input);
+      if (this.frameInput === input) this.frameInput = null;
+      if (apply) this.setFrameCount(raw);
+    };
+    input.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        finish(true);
+      } else if (ev.key === 'Escape') {
+        ev.preventDefault();
+        ev.stopPropagation();
+        finish(false);
+      }
+    });
+    input.addEventListener('blur', () => finish(true));
+    input.addEventListener('change', () => finish(true));
+    window.setTimeout(() => {
+      if (!this.frameInput) return;
+      input.focus();
+      input.select();
+    }, 20);
   }
 
   extraTexture(key, canvas) {
@@ -527,14 +683,17 @@ export class EditorScene extends Phaser.Scene {
     this.ui.onionBtn = onionBtn;
     this.refreshOnionButton();
 
-    // Sixteen frame thumbnails, row-major slots 0..15 of the 4x4 sheet.
+    // Up to sixteen frame thumbnails, row-major slots of the 4x4 sheet; only
+    // the frames inside this character's own frame count are shown.
     for (let slot = 0; slot < FRAME_COUNT; slot++) {
       const tex = this.createEditorCanvas(`editor-thumb-${slot}`, FRAME_W, FRAME_H);
       this.ui.thumbs[slot] = tex;
     }
 
-    const cols = 8;
-    const rows = 2;
+    const railChar = characterStore.get(this.selectedCharId);
+    const frameTotal = railChar ? railChar.frameCount : FRAME_COUNT;
+    const cols = frameTotal > 8 ? 8 : frameTotal > 4 ? 4 : Math.max(1, frameTotal);
+    const rows = Math.max(1, Math.ceil(frameTotal / cols));
     const gap = 4;
     const labelH = 11;
     const maxW = Math.floor((framesBox.w - gap * (cols - 1)) / cols);
@@ -548,7 +707,7 @@ export class EditorScene extends Phaser.Scene {
     const gx = framesBox.x + Math.max(0, Math.floor((framesBox.w - gridW) / 2));
     const gy = framesBox.y + Math.max(0, Math.floor((framesBox.h - gridH) / 2));
 
-    for (let slot = 0; slot < FRAME_COUNT; slot++) {
+    for (let slot = 0; slot < frameTotal; slot++) {
       const cc = slot % cols;
       const rr = Math.floor(slot / cols);
       const x = gx + cc * (cellW + gap);
@@ -745,13 +904,16 @@ export class EditorScene extends Phaser.Scene {
   }
 
   selectFrame(slot) {
-    if (slot < 0 || slot >= FRAME_COUNT) return;
+    const char = characterStore.get(this.selectedCharId);
+    const count = char ? char.frameCount : FRAME_COUNT;
+    if (slot < 0 || slot >= count) return;
     if (slot === this.selectedFrame) return;
     this.selectedFrame = slot;
     if (this.mode === 'shapes' && !ATTACK_BY_SLOT[slot]) this.mode = 'pixels';
     // Start the preview loop on the frame just selected so its pose (and its
     // onion-skin ghost) is the first thing shown.
-    const seqIndex = PREVIEW_SEQUENCE.indexOf(slot);
+    const seq = previewSeqFor(char);
+    const seqIndex = seq.indexOf(slot);
     this.previewOffset = seqIndex >= 0 ? seqIndex : 0;
     this.previewStep = this.previewOffset;
     this.previewClock = 0;
@@ -1199,7 +1361,7 @@ export class EditorScene extends Phaser.Scene {
       return;
     }
     const total = st.cols * st.rows;
-    const count = Math.min(FRAME_COUNT, total);
+    const count = Math.min(char.frameCount, total);
     const sheet = document.createElement('canvas');
     sheet.width = SHEET_W;
     sheet.height = SHEET_H;
@@ -1271,7 +1433,7 @@ export class EditorScene extends Phaser.Scene {
     const hint = this.makeText(
       px + 14,
       py + 48,
-      'Set the grid so it lines up with the sprites, then import the cells row by row into this character\'s 16 frames.',
+      'Set the grid so it lines up with the sprites, then import the cells row by row into this character\'s frames.',
       { fontSize: '9px', color: '#94a3b8', wordWrap: { width: panelW - 28 }, lineSpacing: 2 }
     ).setOrigin(0, 0.5);
     modal.add(hint);
@@ -1323,12 +1485,14 @@ export class EditorScene extends Phaser.Scene {
     grid.strokeRect(imgX, imgY, dispW, dispH);
     modal.add(grid);
 
-    const count = Math.min(FRAME_COUNT, st.cols * st.rows);
+    const importChar = characterStore.get(this.selectedCharId);
+    const limit = importChar ? importChar.frameCount : FRAME_COUNT;
+    const count = Math.min(limit, st.cols * st.rows);
     const total = st.cols * st.rows;
     const readout = this.makeText(
       px + panelW / 2,
       readoutY,
-      total > FRAME_COUNT
+      total > limit
         ? `FIRST ${count} OF ${total} CELLS -> FRAMES 0-${count - 1}`
         : `${count} CELL${count === 1 ? '' : 'S'} -> FRAMES 0-${count - 1}`,
       { fontStyle: 'bold', fontSize: '10px', color: '#e5e7eb' }
@@ -1488,7 +1652,9 @@ export class EditorScene extends Phaser.Scene {
 
   redrawThumbs() {
     if (!this.ui.thumbs) return;
-    for (let slot = 0; slot < FRAME_COUNT; slot++) {
+    const char = characterStore.get(this.selectedCharId);
+    const count = char ? char.frameCount : FRAME_COUNT;
+    for (let slot = 0; slot < count; slot++) {
       this.redrawThumb(slot);
     }
   }

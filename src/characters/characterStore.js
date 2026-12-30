@@ -83,21 +83,40 @@ export function frameTextureKey(charId, slot) {
   return `${charId}-frame-${slot}`;
 }
 
+/// Clamp any frame-count value into the 1..FRAME_COUNT range the sheet holds.
+export function clampFrameCount(value) {
+  const n = Math.round(Number(value));
+  if (!Number.isFinite(n)) return FRAME_COUNT;
+  return Math.max(1, Math.min(FRAME_COUNT, n));
+}
+
 /// Runtime animation frames for any character, as texture keys per action.
+/// Each character can use fewer than the full sixteen frames; actions whose
+/// slots fall past the character's frame count fall back to its first frame
+/// so a fighter with a short sheet never turns invisible.
 export function framesForCharacter(charId) {
-  const f = (slot) => frameTextureKey(charId, slot);
+  const char = characters.get(charId) || null;
+  const count = char ? clampFrameCount(char.frameCount) : FRAME_COUNT;
+  const f = (slot) => frameTextureKey(charId, Math.min(Math.max(0, slot), count - 1));
+  const pick = (slots) => {
+    const ok = slots.filter((slot) => slot < count);
+    if (ok.length === 0) return [f(0)];
+    return ok.map(f);
+  };
+  const punch = pick([7, 8]);
+  const strike = punch.length > 1 ? [punch[1]] : [punch[0]];
   return {
-    idle: [f(0), f(1)],
-    run: [f(2), f(3), f(4), f(5)],
-    jump: [f(6)],
-    punch: [f(7), f(8)],
-    kick: [f(9), f(10)],
-    flyingKick: [f(11), f(12)],
-    special: [f(13), f(14)],
-    hurt: [f(15)],
-    ko: [f(15)],
-    windup: [f(7)],
-    strike: [f(8)]
+    idle: pick([0, 1]),
+    run: pick([2, 3, 4, 5]),
+    jump: pick([6]),
+    punch,
+    kick: pick([9, 10]),
+    flyingKick: pick([11, 12]),
+    special: pick([13, 14]),
+    hurt: pick([15]),
+    ko: pick([15]),
+    windup: [punch[0]],
+    strike
   };
 }
 
@@ -241,6 +260,7 @@ function makeCharacter(id, name, builtin, role) {
     id,
     name,
     role: normalizeRole(id, role),
+    frameCount: clampFrameCount(builtin && builtin.frameCount),
     pixels,
     palette,
     shapes: {
@@ -281,6 +301,8 @@ export function characterFingerprint(char) {
   h ^= hashString(pal);
   h = Math.imul(h, 16777619);
   h ^= hashString(JSON.stringify(char.shapes));
+  h = Math.imul(h, 16777619);
+  h ^= clampFrameCount(char.frameCount);
   h = Math.imul(h, 16777619);
   return h >>> 0;
 }
@@ -383,7 +405,8 @@ export const characterStore = {
         makeCharacter(id, name, {
           pixels: pixels.length >= SHEET_W * SHEET_H ? pixels : null,
           palette: entry.palette,
-          shapes: entry.shapes
+          shapes: entry.shapes,
+          frameCount: entry.frameCount
         }, entry.role !== undefined ? entry.role : template && template.role)
       );
     }
@@ -427,7 +450,8 @@ export const characterStore = {
     } while (characters.has(id));
     const char = makeCharacter(id, data.name || `CUSTOM ${n}`, {
       pixels: data.pixels,
-      palette: data.palette
+      palette: data.palette,
+      frameCount: data.frameCount
     }, 'enemy');
     characters.set(id, char);
     return char;
@@ -473,6 +497,7 @@ export const characterStore = {
       id,
       name: `NEW ENEMY ${n}`,
       role: 'enemy',
+      frameCount: source ? clampFrameCount(source.frameCount) : FRAME_COUNT,
       pixels,
       palette,
       shapes

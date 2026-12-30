@@ -1290,6 +1290,7 @@ export class PropEditorScene extends Phaser.Scene {
       }
     }
     const data = buildCharacterData(st.canvas, regions);
+    data.frameCount = Math.min(FRAME_COUNT, regions.length);
     const char = characterStore.addCustom(data);
     this.importState = null;
     this.importDrag = null;

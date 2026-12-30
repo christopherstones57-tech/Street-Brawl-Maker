@@ -90,9 +90,12 @@ export function drawFrame(ctx, charId, slot, dx, dy, dw, dh, alpha = 1) {
 /// a new run).
 export function refreshCharacterTextures(scene) {
   for (const charId of characterStore.ids()) {
+    const char = characterStore.get(charId);
+    const count = char ? char.frameCount : FRAME_COUNT;
     for (let slot = 0; slot < FRAME_COUNT; slot++) {
       const key = frameTextureKey(charId, slot);
       if (scene.textures.exists(key)) scene.textures.remove(key);
+      if (slot >= count) continue;
       const canvas = document.createElement('canvas');
       canvas.width = FRAME_W;
       canvas.height = FRAME_H;

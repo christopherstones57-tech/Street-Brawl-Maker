@@ -160,6 +160,7 @@ export function serializeProject() {
       id: char.id,
       name: char.name,
       role: char.role,
+      frameCount: char.frameCount,
       pixels: encodePixels(char.pixels),
       palette: serializePalette(char.palette),
       shapes: cloneShapes(char.shapes)
@@ -216,6 +217,7 @@ function prepareCharacters(list, legacy) {
       id,
       name: typeof item.name === 'string' ? item.name : '',
       role: typeof item.role === 'string' ? item.role : undefined,
+      frameCount: item.frameCount,
       pixels,
       palette: restorePalette(item.palette),
       shapes: cloneShapes(item.shapes)

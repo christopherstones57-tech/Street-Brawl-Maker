@@ -1,6 +1,6 @@
 # Street Brawl Maker
 
-Version 0.6.0
+Version 0.7.0
 
 A 2D side-scrolling beat 'em up with built-in character, prop and stage editors plus dynamic weather. Play as Rex against sixteen enemy types and five bosses, draw and recolour the smooth vector-painted fighters, edit the roadside buildings and street furniture, import PNG sprites or whole sprite sheets, create your own enemies, or build your own scrolling stage with parallax layers, placed props, solid obstacles, enemy waves and weather, then playtest it straight away.
 
@@ -17,7 +17,8 @@ Everything runs client-side with no build step: plain HTML, CSS, ES modules and 
 - **Controls** — on a touch screen, use the on-screen joystick (all four directions) and symbol buttons. On a keyboard: A/D or left/right to move, W/S or up/down to move across the lane, Space to jump, J to punch, K to kick, L for a flying kick, E for the special, P or Esc to pause, M to toggle music, C for the character editor, B for the prop editor, T for the stage editor and G for the Save / Share screen. On a gamepad (including Windows controllers): left stick or D-pad to move in all directions, A to jump, X to punch, B to kick, Y for a flying kick, LB/RB or triggers for the special and Start to start, pause or resume.
 - **Happy hardcore soundtrack and sound effects** — a long looping 64-bar procedural happy hardcore tune at 172 BPM (four-on-the-floor kick, claps, offbeat hats, donk bass, rave stabs, arps and a euphoric lead) played through the Web Audio API, so it needs no audio files. Combat and menus have distinct synthesised sound effects for punch, kick, flying kick, jump, hit, KO, special move and menu clicks, triggered from the matching events. The pause menu provides separate Music and SFX volume controls (0–100% in 10% steps); music ducks while paused and can be muted with M.
 - **Character animation editor** — open **Char Editor** from the title screen or the end screen (or press C). Switch between every character with the arrows or the **CHARACTERS** roster picker (player, sixteen enemies, five bosses and anything made or imported).
-- **Sixteen-frame sheets** — each character uses a 256×512 sheet arranged as a 4×4 grid of 64×128 cells, with all sixteen cells holding animation frames: Idle A/B, Walk A–D, Jump, Punch A/B, Kick A/B, Fly Kick A/B, Special A/B and Hurt.
+- **Sixteen-frame sheets** — each character uses a 256×512 sheet arranged as a 4×4 grid of 64×128 cells, with up to sixteen animation frames: Idle A/B, Walk A–D, Jump, Punch A/B, Kick A/B, Fly Kick A/B, Special A/B and Hurt.
+- **Per-character frame count** — every character has its own frame count from 1 to 16, set from the top bar in the character editor: tap **−** / **+** or tap the number and type it. Only that many frames are shown in the frame rail, preview loop and sheet; in the brawl, animations use the frames the character actually has and fall back to its first frame for missing ones. The count is saved with the project and copied by **+ NEW ENEMY**.
 - **Pixel canvas** — paint, erase, fill and pick colours with 1px, 2px or 4px brushes. The canvas automatically zooms to fit portrait phones, tablets and desktop windows.
 - **256-entry palettes** — every character and prop has its own 256-slot indexed palette (slot 0 is transparent, the remaining 255 slots hold colours). Select any palette slot, then use the RGB sliders to swap its colour: every pixel using that index recolours immediately, and the result carries into play mode. New colours can be added up to the 256-entry limit.
 - **Preview loop with onion skinning** — the preview panel loops the character's frames and can show a translucent ghost of the previous frame (Onion On/Off) to line up animation poses.
@@ -80,6 +81,6 @@ assets/icon.png                App icon
 ## Builds
 
 - **Browser / HTML5:** zip `index.html`, `game.json`, `src/`, `styles/`, `vendor/` and `assets/` (with `index.html` at the root) and upload as an HTML5 build.
-- **Windows `.exe`:** a small Tauri (WebView2) wrapper in `desktop/`. GitHub Actions builds a standalone `Street-Brawl-Maker-Windows.exe` and publishes it alongside `Street-Brawl-Maker-HTML5.zip` on the `dist` branch and to the GitHub release for version `0.6.0`.
+- **Windows `.exe`:** a small Tauri (WebView2) wrapper in `desktop/`. GitHub Actions builds a standalone `Street-Brawl-Maker-Windows.exe` and publishes it alongside `Street-Brawl-Maker-HTML5.zip` on the `dist` branch and to the GitHub release for version `0.7.0`.
 
 To build the Windows exe locally, copy `index.html`, `game.json`, `src/`, `styles/`, `vendor/` and `assets/` into `desktop/app/`, run `npx tauri icon ../assets/icon.png` from `desktop/`, then `npm install` and `npm run build`; the exe lands in `desktop/src-tauri/target/release/`.
