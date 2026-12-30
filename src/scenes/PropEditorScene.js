@@ -1479,29 +1479,29 @@ export class PropEditorScene extends Phaser.Scene {
       const buildStepper = (label, value, x, delta) => {
         const lab = this.makeText(x, rowY + 15, label, {
           fontStyle: 'bold',
-          fontSize: '10px',
+          fontSize: '9px',
           color: '#94a3b8'
         }).setOrigin(0, 0.5);
         this.modalRoot.add(lab);
-        this.addButton(x + 34, rowY, 26, 26, '-', () => this.changeImportGrid(delta === 'cols' ? -1 : 0, delta === 'rows' ? -1 : 0), 14, this.modalRoot);
-        const val = this.makeText(x + 34 + 26 + 18, rowY + 13, String(value), {
+        this.addButton(x + 26, rowY, 24, 26, '-', () => this.changeImportGrid(delta === 'cols' ? -1 : 0, delta === 'rows' ? -1 : 0), 13, this.modalRoot);
+        const val = this.makeText(x + 62, rowY + 13, String(value), {
           fontStyle: 'bold',
-          fontSize: '12px',
+          fontSize: '11px',
           color: '#fde68a'
         }).setOrigin(0.5);
         this.modalRoot.add(val);
-        this.addButton(x + 34 + 26 + 36, rowY, 26, 26, '+', () => this.changeImportGrid(delta === 'cols' ? 1 : 0, delta === 'rows' ? 1 : 0), 14, this.modalRoot);
-        return 34 + 26 + 36 + 26;
+        this.addButton(x + 74, rowY, 24, 26, '+', () => this.changeImportGrid(delta === 'cols' ? 1 : 0, delta === 'rows' ? 1 : 0), 13, this.modalRoot);
+        return 98;
       };
       const w1 = buildStepper('COLS', st.cols, sx, 'cols');
-      sx += w1 + 14;
+      sx += w1 + 8;
       buildStepper('ROWS', st.rows, sx, 'rows');
 
       this.ui.importReadout = this.makeText(
         panelX + panelW - 14,
         rowY + 13,
         `FRAME ${st.selectedFrame + 1}/${st.cols * st.rows}`,
-        { fontStyle: 'bold', fontSize: '11px', color: '#e5e7eb' }
+        { fontStyle: 'bold', fontSize: '10px', color: '#e5e7eb' }
       ).setOrigin(1, 0.5);
       this.modalRoot.add(this.ui.importReadout);
     } else {
