@@ -1,0 +1,18 @@
+[package]
+name = "street-brawl-maker"
+version = "0.2.0"
+description = "Street Brawl Maker desktop app"
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+
+[profile.release]
+strip = true
+lto = true
+opt-level = "s"
+panic = "abort"
+codegen-units = 1

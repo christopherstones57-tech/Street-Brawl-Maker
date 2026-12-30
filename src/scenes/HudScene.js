@@ -1,0 +1,860 @@
+// HUD, touch controls and menu overlays. This scene runs in parallel with the
+// brawl on its own unzoomed camera, so its UI stays pixel-crisp while the
+// street camera zooms and scrolls underneath.
+
+import { registerIcons } from '../icons.js';
+import { computeControlLayout, computeLayout, HAS_TOUCH } from '../layout.js';
+import { haptic } from '../haptics.js';
+
+const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
+
+const BUTTON_DEFS = [
+  { key: 'punch', icon: 'hand', color: 0xe63946, rim: 0xff9b9b },
+  { key: 'kick', icon: 'footprints', color: 0xf97316, rim: 0xffc07a },
+  { key: 'jump', icon: 'arrow-up', color: 0x0ea5e9, rim: 0x7dd3fc },
+  { key: 'flying', icon: 'arrow-up-right', color: 0x8b5cf6, rim: 0xc4b5fd },
+  { key: 'special', icon: 'flame', color: 0xf2c14e, rim: 0xfff3b0, iconTint: 0x3b2606 }
+];
+
+export class HudScene extends Phaser.Scene {
+  constructor() {
+    super('Hud');
+  }
+
+  create() {
+    this.brawl = this.scene.get('Brawl');
+    this.intent = this.registry.get('brawlIntent');
+    this.joyPointerId = null;
+    this.root = null;
+    this.overlay = null;
+    this.joy = null;
+    this.joyKnob = null;
+    this.buttons = {};
+    this.pips = [];
+    this.rootInteractives = [];
+    this.cameras.resize(this.scale.width, this.scale.height);
+
+    registerIcons(this, [
+      'flame',
+      'pause',
+      'hand',
+      'footprints',
+      'arrow-up',
+      'arrow-up-right',
+      'chevron-left',
+      'chevron-right',
+      'rotate-ccw'
+    ]);
+
+    this.scale.on('resize', this.onResize, this);
+    this.brawl.events.on('hud', this.refreshHud, this);
+    this.brawl.events.on('state', this.refreshOverlay, this);
+
+    this.input.keyboard.addCapture([13, 27, 67, 80, 82]);
+    this.input.keyboard.on('keydown-ENTER', this.onConfirmKey, this);
+    this.input.keyboard.on('keydown-SPACE', this.onConfirmKey, this);
+    this.input.keyboard.on('keydown-R', this.onRestartKey, this);
+    this.input.keyboard.on('keydown-ESC', this.onPauseKey, this);
+    this.input.keyboard.on('keydown-P', this.onPauseKey, this);
+    this.input.keyboard.on('keydown-C', this.onEditorKey, this);
+
+    this.input.on('pointermove', this.onPointerMove, this);
+    this.input.on('pointerup', this.onPointerUp, this);
+
+    this.events.once('shutdown', this.cleanup, this);
+    this.build();
+  }
+
+  cleanup() {
+    this.scale.off('resize', this.onResize, this);
+    if (this.brawl) {
+      this.brawl.events.off('hud', this.refreshHud, this);
+      this.brawl.events.off('state', this.refreshOverlay, this);
+    }
+    this.input.keyboard.off('keydown-ENTER', this.onConfirmKey, this);
+    this.input.keyboard.off('keydown-SPACE', this.onConfirmKey, this);
+    this.input.keyboard.off('keydown-R', this.onRestartKey, this);
+    this.input.keyboard.off('keydown-ESC', this.onPauseKey, this);
+    this.input.keyboard.off('keydown-P', this.onPauseKey, this);
+    this.input.keyboard.off('keydown-C', this.onEditorKey, this);
+    this.input.off('pointermove', this.onPointerMove, this);
+    this.input.off('pointerup', this.onPointerUp, this);
+  }
+
+  onResize() {
+    this.cameras.resize(this.scale.width, this.scale.height);
+    this.build();
+  }
+
+  makeText(x, y, value, style) {
+    return this.add
+      .text(x, y, value, {
+        fontFamily: FONT,
+        ...style
+      })
+      .setResolution(2);
+  }
+
+  build() {
+    if (this.root) {
+      this.root.removeAll(true);
+      this.root.destroy();
+    }
+    if (this.overlay) {
+      this.overlay.removeAll(true);
+      this.overlay.destroy();
+    }
+
+    this.root = this.add.container(0, 0).setDepth(10);
+    this.overlay = this.add.container(0, 0).setDepth(20);
+    this.buttons = {};
+    this.pips = [];
+    this.rootInteractives = [];
+    this.joy = null;
+    this.joyKnob = null;
+    this.joyPointerId = null;
+    if (this.intent) this.intent.touchAxis = 0;
+
+    this.layout = computeLayout(this.scale.width, this.scale.height);
+    this.control = computeControlLayout(this.layout);
+
+    this.buildTopBar();
+    if (HAS_TOUCH) {
+      this.buildBand();
+      this.buildControls();
+    } else {
+      this.buildKeyLegend();
+    }
+
+    this.refreshHud();
+    this.refreshOverlay();
+  }
+
+  buildTopBar() {
+    const { width } = this.layout;
+    const topH = 64;
+
+    this.root.add(this.add.rectangle(0, 0, width, topH, 0x0f172a, 0.88).setOrigin(0, 0));
+    this.root.add(this.add.rectangle(0, topH - 3, width, 3, 0xf2c14e, 1).setOrigin(0, 0));
+    this.root.add(this.add.rectangle(0, topH, width, 2, 0x05070d, 0.85).setOrigin(0, 0));
+
+    const name = this.makeText(14, 5, 'REX', {
+      fontStyle: 'bold',
+      fontSize: '13px',
+      color: '#fde68a',
+      stroke: '#05070d',
+      strokeThickness: 3
+    });
+    this.root.add(name);
+
+    const hpX = 14;
+    const hpY = 27;
+    const barW = Phaser.Math.Clamp(Math.floor(width * 0.33), 120, 230);
+    const innerW = barW - 4;
+
+    const hpBack = this.add
+      .rectangle(hpX + barW / 2, hpY + 7, barW, 15, 0x1f2937, 1)
+      .setStrokeStyle(2, 0x05070d, 1);
+    this.hpFill = this.add
+      .rectangle(hpX + 2, hpY + 7, innerW, 11, 0x22c55e, 1)
+      .setOrigin(0, 0.5);
+    this.hpMaxW = innerW;
+    this.hpFillH = 11;
+    this.hpText = this.makeText(hpX + barW + 8, hpY - 2, '100', {
+      fontStyle: 'bold',
+      fontSize: '12px',
+      color: '#e5e7eb',
+      stroke: '#05070d',
+      strokeThickness: 3
+    });
+    this.root.add([hpBack, this.hpFill, this.hpText]);
+
+    for (let i = 0; i < 3; i++) {
+      const px = hpX + 9 + i * 21;
+      const py = 54;
+      const slot = this.add
+        .circle(px, py, 8, 0x0b1220, 1)
+        .setStrokeStyle(1, 0x334155, 1);
+      const icon = this.add
+        .image(px, py, 'icon-flame')
+        .setDisplaySize(14, 14)
+        .setTint(0xfde047);
+      this.pips.push(icon);
+      this.root.add([slot, icon]);
+    }
+
+    this.scoreText = this.makeText(width - 56, 6, 'SCORE 000000', {
+      fontStyle: 'bold',
+      fontSize: '15px',
+      color: '#fef3c7',
+      stroke: '#05070d',
+      strokeThickness: 3
+    }).setOrigin(1, 0);
+
+    this.enemyText = this.makeText(width - 56, 30, 'ENEMIES 0', {
+      fontStyle: 'bold',
+      fontSize: '12px',
+      color: '#fca5a5',
+      stroke: '#05070d',
+      strokeThickness: 3
+    }).setOrigin(1, 0);
+
+    const pauseR = 19;
+    const pauseBase = this.add
+      .circle(width - 28, 32, pauseR, 0x1f2937, 1)
+      .setStrokeStyle(2, 0xf2c14e, 0.95);
+    pauseBase.setInteractive(
+      new Phaser.Geom.Circle(pauseR, pauseR, pauseR + 4),
+      Phaser.Geom.Circle.Contains
+    );
+    pauseBase.on('pointerdown', (pointer, lx, ly, event) => {
+      if (event && event.stopPropagation) event.stopPropagation();
+      this.togglePause();
+    });
+    this.rootInteractives.push(pauseBase);
+    const pauseIcon = this.add
+      .image(width - 28, 32, 'icon-pause')
+      .setDisplaySize(20, 20)
+      .setTint(0xfef3c7);
+
+    this.root.add([this.scoreText, this.enemyText, pauseBase, pauseIcon]);
+  }
+
+  buildKeyLegend() {
+    const { width, height } = this.layout;
+    const legend = this.makeText(
+      width / 2,
+      height - 8,
+      'A/D or \u2190/\u2192 Move  \u00b7  Space Jump  \u00b7  J Punch  \u00b7  K Kick  \u00b7  L Flying Kick  \u00b7  E Special  \u00b7  P Pause',
+      {
+        fontSize: '11px',
+        color: '#e5e7eb',
+        align: 'center',
+        backgroundColor: 'rgba(10, 14, 25, 0.74)',
+        padding: { x: 10, y: 6 },
+        wordWrap: { width: Math.max(180, width - 24) }
+      }
+    ).setOrigin(0.5, 1);
+    this.root.add(legend);
+  }
+
+  buildBand() {
+    const { width, height, bandH } = this.layout;
+    const by = height - bandH;
+
+    const g = this.add.graphics();
+    g.fillStyle(0x121622, 1);
+    g.fillRect(0, by, width, bandH);
+    g.fillStyle(0x0b0f19, 1);
+    g.fillRect(0, by, width, 4);
+    g.fillStyle(0xf2c14e, 1);
+    g.fillRect(0, by + 4, width, 3);
+    g.fillStyle(0x070a12, 1);
+    g.fillRect(0, height - 6, width, 6);
+
+    g.lineStyle(3, 0x1c2438, 0.8);
+    for (let x = -bandH; x < width + bandH; x += 30) {
+      g.lineBetween(x, by + bandH, x + bandH, by + 9);
+    }
+    this.root.add(g);
+  }
+
+  buildControls() {
+    const { joy, buttons } = this.control;
+
+    // Joystick base, direction chevrons and thumb knob.
+    const base = this.add
+      .circle(joy.x, joy.y, joy.r, 0x0f1524, 0.94)
+      .setStrokeStyle(3, 0xf2c14e, 0.95);
+    const inner = this.add
+      .circle(joy.x, joy.y, joy.r * 0.64, 0x1e293b, 0.8)
+      .setStrokeStyle(2, 0x475569, 1);
+    const leftIcon = this.add
+      .image(joy.x - joy.r * 0.46, joy.y, 'icon-chevron-left')
+      .setDisplaySize(22, 22)
+      .setTint(0xf2c14e)
+      .setAlpha(0.75);
+    const rightIcon = this.add
+      .image(joy.x + joy.r * 0.46, joy.y, 'icon-chevron-right')
+      .setDisplaySize(22, 22)
+      .setTint(0xf2c14e)
+      .setAlpha(0.75);
+    const knob = this.add
+      .circle(joy.x, joy.y, joy.r * 0.4, 0xe63946, 1)
+      .setStrokeStyle(3, 0xfff1d6, 1);
+
+    this.root.add([base, inner, leftIcon, rightIcon, knob]);
+    this.joy = joy;
+    this.joyKnob = knob;
+
+    base.setInteractive(
+      new Phaser.Geom.Circle(joy.r, joy.r, joy.r * 1.08),
+      Phaser.Geom.Circle.Contains
+    );
+    base.on('pointerdown', (pointer, lx, ly, event) => {
+      if (this.brawl.phase !== 'playing' || this.brawl.paused) return;
+      this.joyPointerId = pointer.id;
+      this.updateJoystick(pointer);
+      if (event && event.stopPropagation) event.stopPropagation();
+    });
+    this.rootInteractives.push(base);
+
+    // Action buttons: punch, kick, jump, flying kick and special.
+    for (const def of BUTTON_DEFS) {
+      const pos = buttons[def.key];
+      const shadow = this.add.circle(pos.x, pos.y + 3, pos.r + 2, 0x05070d, 0.85);
+      const baseBtn = this.add
+        .circle(pos.x, pos.y, pos.r, def.color, 1)
+        .setStrokeStyle(3, 0x0b0f19, 1);
+      const rim = this.add
+        .circle(pos.x, pos.y, pos.r - 5, def.color, 0)
+        .setStrokeStyle(2, def.rim, 0.55);
+      const icon = this.add
+        .image(pos.x, pos.y, `icon-${def.icon}`)
+        .setDisplaySize(pos.r * 1.18, pos.r * 1.18)
+        .setTint(def.iconTint || 0xffffff);
+
+      this.root.add([shadow, baseBtn, rim, icon]);
+      this.buttons[def.key] = { base: baseBtn, icon, rim };
+
+      baseBtn.setInteractive(
+        new Phaser.Geom.Circle(pos.r, pos.r, pos.r * 1.05),
+        Phaser.Geom.Circle.Contains
+      );
+      baseBtn.on('pointerdown', (pointer, lx, ly, event) => {
+        if (event && event.stopPropagation) event.stopPropagation();
+        this.pressAction(def.key, baseBtn);
+      });
+      this.rootInteractives.push(baseBtn);
+    }
+  }
+
+  pressAction(key, base) {
+    if (this.brawl.phase !== 'playing' || this.brawl.paused) return;
+    this.intent[key] = true;
+    haptic('tick');
+    this.tweens.killTweensOf(base);
+    base.setScale(1);
+    this.tweens.add({
+      targets: base,
+      scale: 0.86,
+      duration: 55,
+      yoyo: true,
+      ease: 'Quad.easeOut'
+    });
+  }
+
+  updateJoystick(pointer) {
+    if (!this.joy || !this.joyKnob) return;
+    const dx = pointer.x - this.joy.x;
+    const dy = pointer.y - this.joy.y;
+    const max = this.joy.r * 0.52;
+    const dist = Math.sqrt(dx * dx + dy * dy);
+    const k = dist > max ? max / dist : 1;
+    const ox = dx * k;
+    const oy = dy * k;
+    this.joyKnob.setPosition(this.joy.x + ox, this.joy.y + oy);
+    let value = Phaser.Math.Clamp(ox / max, -1, 1);
+    if (Math.abs(value) < 0.14) value = 0;
+    this.intent.touchAxis = value;
+  }
+
+  releaseJoystick() {
+    this.joyPointerId = null;
+    if (this.joyKnob && this.joy) this.joyKnob.setPosition(this.joy.x, this.joy.y);
+    if (this.intent) this.intent.touchAxis = 0;
+  }
+
+  onPointerMove(pointer) {
+    if (
+      this.joyPointerId !== null &&
+      pointer.id === this.joyPointerId &&
+      pointer.isDown
+    ) {
+      this.updateJoystick(pointer);
+    }
+  }
+
+  onPointerUp(pointer) {
+    if (
+      this.joyPointerId !== null &&
+      pointer.id === this.joyPointerId
+    ) {
+      this.releaseJoystick();
+    }
+  }
+
+  onConfirmKey() {
+    if (!this.brawl) return;
+    if (this.brawl.phase !== 'playing') {
+      this.releaseJoystick();
+      this.brawl.requestStart();
+      return;
+    }
+    if (this.brawl.paused) {
+      this.releaseJoystick();
+      this.brawl.setPaused(false);
+    }
+  }
+
+  onRestartKey() {
+    if (!this.brawl) return;
+    if (this.brawl.phase === 'won' || this.brawl.phase === 'lost' || this.brawl.phase === 'title') {
+      this.releaseJoystick();
+      this.brawl.requestStart();
+      return;
+    }
+    if (this.brawl.paused) {
+      this.releaseJoystick();
+      this.brawl.setPaused(false);
+      this.brawl.startRun();
+    }
+  }
+
+  onPauseKey() {
+    if (!this.brawl) return;
+    this.togglePause();
+  }
+
+  togglePause() {
+    if (!this.brawl || this.brawl.phase !== 'playing') return;
+    haptic('tick');
+    this.brawl.setPaused(!this.brawl.paused);
+  }
+
+  pointInRect(pointer, r) {
+    return (
+      pointer.x >= r.x &&
+      pointer.y >= r.y &&
+      pointer.x <= r.x + r.w &&
+      pointer.y <= r.y + r.h
+    );
+  }
+
+  onEditorKey() {
+    if (!this.brawl) return;
+    if (this.brawl.phase !== 'playing' && !this.brawl.paused) {
+      this.openEditor();
+    }
+  }
+
+  openEditor() {
+    if (!this.brawl || this.brawl.phase === 'playing' || this.brawl.paused) return;
+    this.releaseJoystick();
+    haptic('tick');
+    this.scene.stop('Brawl');
+    this.scene.start('Editor');
+  }
+
+  refreshHud() {
+    if (!this.hpFill || !this.brawl || !this.brawl.player) return;
+    const b = this.brawl;
+    const p = b.player;
+
+    const ratio = Phaser.Math.Clamp(p.health / p.maxHealth, 0, 1);
+    this.hpFill.displayWidth = Math.max(1, this.hpMaxW * ratio);
+    const color = ratio > 0.5 ? 0x22c55e : ratio > 0.25 ? 0xf59e0b : 0xef4444;
+    this.hpFill.setFillStyle(color, 1);
+    this.hpText.setText(String(Math.ceil(p.health)));
+
+    this.scoreText.setText(`SCORE ${String(b.score).padStart(6, '0')}`);
+    this.enemyText.setText(`ENEMIES ${b.enemiesLeft()}`);
+
+    this.pips.forEach((icon, i) => {
+      const on = i < p.specials;
+      icon.setTint(on ? 0xfde047 : 0x475569);
+      icon.setAlpha(on ? 1 : 0.55);
+    });
+
+    if (this.buttons.special) {
+      const on = p.specials > 0;
+      this.buttons.special.base.setAlpha(on ? 1 : 0.45);
+      this.buttons.special.icon.setAlpha(on ? 1 : 0.45);
+    }
+  }
+
+  handleOverlayTap(pointer) {
+    if (!this.brawl) return;
+    if (
+      !this.brawl.paused &&
+      this.brawl.phase !== 'playing' &&
+      this.editorButton &&
+      pointer &&
+      this.pointInRect(pointer, this.editorButton)
+    ) {
+      this.openEditor();
+      return;
+    }
+    this.releaseJoystick();
+    if (this.brawl.paused) {
+      this.brawl.setPaused(false);
+    } else if (this.brawl.phase !== 'playing') {
+      this.brawl.requestStart();
+    }
+  }
+
+  addDim(alpha) {
+    const { width, height } = this.layout;
+    const dim = this.add.rectangle(width / 2, height / 2, width, height, 0x070b14, alpha);
+    dim.setInteractive(
+      new Phaser.Geom.Rectangle(0, 0, width, height),
+      Phaser.Geom.Rectangle.Contains
+    );
+    dim.on('pointerdown', (pointer, lx, ly, event) => {
+      if (event && event.stopPropagation) event.stopPropagation();
+      this.handleOverlayTap(pointer);
+    });
+    this.overlay.add(dim);
+    return dim;
+  }
+
+  addOverlayButton(label, cx, cy, w, h, fill, stroke, textColor, onClick) {
+    const rect = this.add
+      .rectangle(cx, cy, w, h, fill, 1)
+      .setStrokeStyle(3, stroke, 1);
+    rect.setInteractive(
+      new Phaser.Geom.Rectangle(0, 0, w, h),
+      Phaser.Geom.Rectangle.Contains
+    );
+    rect.on('pointerover', () => rect.setFillStyle(fill, 0.82));
+    rect.on('pointerout', () => rect.setFillStyle(fill, 1));
+    rect.on('pointerdown', (pointer, lx, ly, event) => {
+      if (event && event.stopPropagation) event.stopPropagation();
+      onClick();
+    });
+    const text = this.makeText(cx, cy, label, {
+      fontStyle: 'bold',
+      fontSize: '18px',
+      color: textColor,
+      stroke: '#05070d',
+      strokeThickness: 3
+    }).setOrigin(0.5);
+    this.overlay.add([rect, text]);
+  }
+
+  setRootInteractive(enabled) {
+    for (const obj of this.rootInteractives) {
+      if (obj.input) obj.input.enabled = enabled;
+    }
+  }
+
+  refreshOverlay() {
+    if (!this.overlay || !this.brawl) return;
+    this.overlay.removeAll(true);
+    this.releaseJoystick();
+    this.editorButton = null;
+
+    let overlayVisible = false;
+    if (this.brawl.paused) {
+      overlayVisible = true;
+      this.buildPauseOverlay();
+    } else if (this.brawl.phase === 'title') {
+      overlayVisible = true;
+      this.buildTitleOverlay();
+    } else if (this.brawl.phase === 'won' || this.brawl.phase === 'lost') {
+      overlayVisible = true;
+      this.buildEndOverlay(this.brawl.phase);
+    }
+    this.setRootInteractive(!overlayVisible);
+  }
+
+  buildTitleOverlay() {
+    const { width, height } = this.layout;
+    this.addDim(0.66);
+
+    const maxByHeight = Math.max(28, Math.floor(height * 0.12));
+    const titleSize = Phaser.Math.Clamp(
+      Math.min(Math.floor(width * 0.115), maxByHeight),
+      28,
+      58
+    );
+    const titleH = titleSize * 1.12;
+    const subH = 18;
+    const hintSize = height < 430 ? 11 : 14;
+    const hintText = HAS_TOUCH
+      ? 'Joystick \u2192 move  \u00b7  Hand \u2192 punch  \u00b7  Boots \u2192 kick\nUp arrow \u2192 jump  \u00b7  Diagonal arrow \u2192 flying kick\nFlame \u2192 special (3 per run). Clear all 5 punks to win.'
+      : 'A / D or \u2190 / \u2192  move  \u00b7  Space  jump\nJ  punch  \u00b7  K  kick  \u00b7  L  flying kick  \u00b7  E  special\nP  pause. Clear all 5 punks to win. You have 3 specials.';
+    const hintH = 3 * hintSize * 1.55 + 16;
+    const promptH = 44;
+    const editorH = 40;
+    const total = titleH + 8 + subH + 18 + hintH + 20 + promptH + 10 + editorH;
+    const top = Math.max(8, height / 2 - total / 2);
+
+    const title = this.makeText(width / 2, top + titleH / 2, 'STREET BRAWL', {
+      fontStyle: 'bold italic',
+      fontSize: `${titleSize}px`,
+      color: '#ffe066',
+      stroke: '#7f1d1d',
+      strokeThickness: Math.max(5, Math.round(titleSize * 0.14)),
+      shadow: { offsetX: 0, offsetY: 5, color: '#3b0a0a', blur: 0, fill: true, stroke: true }
+    }).setOrigin(0.5);
+
+    const sub = this.makeText(
+      width / 2,
+      top + titleH + 8 + subH / 2,
+      "BACK-ALLEY BEAT 'EM UP",
+      {
+        fontStyle: 'bold',
+        fontSize: '12px',
+        color: '#fca5a5',
+        stroke: '#05070d',
+        strokeThickness: 3
+      }
+    ).setOrigin(0.5);
+
+    const hint = this.makeText(
+      width / 2,
+      top + titleH + 8 + subH + 18 + hintH / 2,
+      hintText,
+      {
+        fontSize: `${hintSize}px`,
+        color: '#e5e7eb',
+        align: 'center',
+        lineSpacing: 5,
+        backgroundColor: 'rgba(10, 15, 28, 0.6)',
+        padding: { x: 12, y: 8 },
+        wordWrap: { width: Math.min(width - 32, 560) }
+      }
+    ).setOrigin(0.5);
+
+    const promptY = top + titleH + 8 + subH + 18 + hintH + 20 + promptH / 2;
+    const prompt = this.makeText(
+      width / 2,
+      promptY,
+      HAS_TOUCH ? 'TAP TO START' : 'PRESS ENTER TO START',
+      {
+        fontStyle: 'bold',
+        fontSize: '19px',
+        color: '#ffffff',
+        backgroundColor: '#d7263d',
+        padding: { x: 18, y: 9 }
+      }
+    ).setOrigin(0.5);
+
+    const editorW = Math.min(width - 44, Math.max(212, Math.min(286, width * 0.64)));
+    const editorY = top + total - editorH;
+    const editorRect = this.add
+      .rectangle(width / 2, editorY + editorH / 2, editorW, editorH, 0x131b2c, 0.96)
+      .setStrokeStyle(2, 0xf2c14e, 0.95);
+    const editorLabel = this.makeText(
+      width / 2,
+      editorY + editorH / 2,
+      HAS_TOUCH ? 'CHARACTER EDITOR' : 'CHARACTER EDITOR  (C)',
+      {
+        fontStyle: 'bold',
+        fontSize: '14px',
+        color: '#fde68a'
+      }
+    ).setOrigin(0.5);
+    this.editorButton = {
+      x: width / 2 - editorW / 2,
+      y: editorY,
+      w: editorW,
+      h: editorH
+    };
+
+    this.overlay.add([title, sub, hint, prompt, editorRect, editorLabel]);
+    this.tweens.add({
+      targets: prompt,
+      alpha: 0.58,
+      duration: 650,
+      yoyo: true,
+      repeat: -1,
+      ease: 'Sine.easeInOut'
+    });
+  }
+
+  buildEndOverlay(phase) {
+    const { width, height } = this.layout;
+    const won = phase === 'won';
+    this.addDim(0.72);
+
+    const maxByHeight = Math.max(28, Math.floor(height * 0.13));
+    const titleSize = Phaser.Math.Clamp(
+      Math.min(Math.floor(width * 0.1), maxByHeight),
+      28,
+      54
+    );
+    const titleH = titleSize * 1.12;
+    const subH = 18;
+    const scoreBlockH = 70;
+    const promptH = 44;
+    const editorH = 40;
+    const total =
+      titleH + 6 + subH + 16 + scoreBlockH + 18 + promptH + 10 + editorH;
+    const top = Math.max(8, height / 2 - total / 2);
+
+    const title = this.makeText(
+      width / 2,
+      top + titleH / 2,
+      won ? 'BLOCK CLEARED!' : 'KNOCKED OUT!',
+      {
+        fontStyle: 'bold italic',
+        fontSize: `${titleSize}px`,
+        color: won ? '#86efac' : '#fca5a5',
+        stroke: won ? '#14532d' : '#7f1d1d',
+        strokeThickness: Math.max(5, Math.round(titleSize * 0.14)),
+        shadow: { offsetX: 0, offsetY: 5, color: '#05070d', blur: 0, fill: true, stroke: true }
+      }
+    ).setOrigin(0.5);
+
+    const sub = this.makeText(
+      width / 2,
+      top + titleH + 6 + subH / 2,
+      won ? 'The street is yours.' : 'The punks took the block... this time.',
+      {
+        fontSize: '13px',
+        color: '#e5e7eb',
+        stroke: '#05070d',
+        strokeThickness: 3
+      }
+    ).setOrigin(0.5);
+
+    const scoreLabelY = top + titleH + 6 + subH + 16;
+    const scoreLabel = this.makeText(width / 2, scoreLabelY + 10, 'FINAL SCORE', {
+      fontStyle: 'bold',
+      fontSize: '12px',
+      color: '#fca5a5',
+      stroke: '#05070d',
+      strokeThickness: 3
+    }).setOrigin(0.5);
+
+    const scoreValue = this.makeText(
+      width / 2,
+      scoreLabelY + 42,
+      String(this.brawl.score).padStart(6, '0'),
+      {
+        fontStyle: 'bold',
+        fontSize: '36px',
+        color: '#fde047',
+        stroke: '#3b0a0a',
+        strokeThickness: 6
+      }
+    ).setOrigin(0.5);
+
+    const promptText = HAS_TOUCH
+      ? won
+        ? 'TAP TO PLAY AGAIN'
+        : 'TAP TO TRY AGAIN'
+      : won
+        ? 'PRESS ENTER OR R TO PLAY AGAIN'
+        : 'PRESS ENTER OR R TO TRY AGAIN';
+
+    const promptY = top + titleH + 6 + subH + 16 + scoreBlockH + 18 + promptH / 2;
+    const prompt = this.makeText(
+      width / 2,
+      promptY,
+      promptText,
+      {
+        fontStyle: 'bold',
+        fontSize: HAS_TOUCH ? '18px' : '16px',
+        color: '#ffffff',
+        backgroundColor: '#d7263d',
+        padding: { x: 16, y: 9 }
+      }
+    ).setOrigin(0.5);
+
+    const editorW = Math.min(width - 44, Math.max(212, Math.min(286, width * 0.64)));
+    const editorY = top + total - editorH;
+    const editorRect = this.add
+      .rectangle(width / 2, editorY + editorH / 2, editorW, editorH, 0x131b2c, 0.96)
+      .setStrokeStyle(2, 0xf2c14e, 0.95);
+    const editorLabel = this.makeText(
+      width / 2,
+      editorY + editorH / 2,
+      HAS_TOUCH ? 'CHARACTER EDITOR' : 'CHARACTER EDITOR  (C)',
+      {
+        fontStyle: 'bold',
+        fontSize: '14px',
+        color: '#fde68a'
+      }
+    ).setOrigin(0.5);
+    this.editorButton = {
+      x: width / 2 - editorW / 2,
+      y: editorY,
+      w: editorW,
+      h: editorH
+    };
+
+    this.overlay.add([title, sub, scoreLabel, scoreValue, prompt, editorRect, editorLabel]);
+    this.tweens.add({
+      targets: prompt,
+      alpha: 0.58,
+      duration: 650,
+      yoyo: true,
+      repeat: -1,
+      ease: 'Sine.easeInOut'
+    });
+  }
+
+  buildPauseOverlay() {
+    const { width, height } = this.layout;
+    this.overlay.add(
+      this.add.rectangle(width / 2, height / 2, width, height, 0x070b14, 0.62)
+    );
+
+    const titleH = 56;
+    const hintH = 20;
+    const resumeH = 54;
+    const restartH = 48;
+    const total = titleH + 10 + hintH + 24 + resumeH + 14 + restartH;
+    const top = Math.max(10, height / 2 - total / 2);
+    const btnW = Math.min(280, width - 72);
+
+    const title = this.makeText(width / 2, top + titleH / 2, 'PAUSED', {
+      fontStyle: 'bold italic',
+      fontSize: '48px',
+      color: '#ffe066',
+      stroke: '#7f1d1d',
+      strokeThickness: 7,
+      shadow: { offsetX: 0, offsetY: 4, color: '#05070d', blur: 0, fill: true, stroke: true }
+    }).setOrigin(0.5);
+
+    const hint = this.makeText(
+      width / 2,
+      top + titleH + 10 + hintH / 2,
+      HAS_TOUCH ? 'Take a breather. Tap RESUME to get back in.' : 'P or Esc to resume.',
+      {
+        fontSize: '13px',
+        color: '#e5e7eb',
+        stroke: '#05070d',
+        strokeThickness: 3
+      }
+    ).setOrigin(0.5);
+
+    this.overlay.add([title, hint]);
+
+    const resumeY = top + titleH + 10 + hintH + 24 + resumeH / 2;
+    this.addOverlayButton(
+      'RESUME',
+      width / 2,
+      resumeY,
+      btnW,
+      resumeH,
+      0x16a34a,
+      0xbbf7d0,
+      '#ffffff',
+      () => {
+        this.releaseJoystick();
+        this.brawl.setPaused(false);
+      }
+    );
+
+    const restartY = resumeY + resumeH / 2 + 14 + restartH / 2;
+    this.addOverlayButton(
+      'RESTART RUN',
+      width / 2,
+      restartY,
+      btnW,
+      restartH,
+      0x1f2937,
+      0xf2c14e,
+      '#fde68a',
+      () => {
+        this.releaseJoystick();
+        this.brawl.setPaused(false);
+        this.brawl.startRun();
+      }
+    );
+  }
+}

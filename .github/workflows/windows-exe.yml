@@ -1,0 +1,111 @@
+name: Release builds (Windows exe + browser)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Check JavaScript syntax
+        run: node scripts/check-syntax.mjs
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri -> target
+
+      - name: Copy the game into the desktop app
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path desktop/app | Out-Null
+          Copy-Item index.html desktop/app/index.html -Force
+          Copy-Item game.json desktop/app/game.json -Force
+          Copy-Item src desktop/app/src -Recurse -Force
+          Copy-Item styles desktop/app/styles -Recurse -Force
+          Copy-Item vendor desktop/app/vendor -Recurse -Force
+          Copy-Item assets desktop/app/assets -Recurse -Force
+
+      - name: Install the Tauri CLI
+        working-directory: desktop
+        run: npm install
+
+      - name: Generate desktop icons
+        working-directory: desktop
+        run: npx tauri icon ../assets/icon.png
+
+      - name: Build the Windows exe
+        working-directory: desktop
+        run: npx tauri build --no-bundle
+
+      - name: Collect the exe
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          $candidates = Get-ChildItem desktop/src-tauri/target/release -Filter *.exe -File
+          $exe = $candidates | Where-Object { $_.Name -match 'street' } | Select-Object -First 1
+          if (-not $exe) { $exe = $candidates | Where-Object { $_.Name -notmatch 'build-script' } | Select-Object -First 1 }
+          if (-not $exe) { throw 'Tauri did not produce an exe' }
+          Write-Host "Using $($exe.FullName)"
+          Copy-Item $exe.FullName out/Street-Brawl-Maker-Windows.exe
+          Write-Host "Size: $((Get-Item out/Street-Brawl-Maker-Windows.exe).Length) bytes"
+
+      - name: Build the browser (HTML5) zip
+        shell: pwsh
+        run: |
+          if (-not (Test-Path out)) { New-Item -ItemType Directory -Path out | Out-Null }
+          Compress-Archive -Path index.html,game.json,src,styles,vendor,assets -DestinationPath out/Street-Brawl-Maker-HTML5.zip -Force
+          Write-Host "Size: $((Get-Item out/Street-Brawl-Maker-HTML5.zip).Length) bytes"
+
+      - name: Upload the exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Street-Brawl-Maker-Windows
+          path: out/Street-Brawl-Maker-Windows.exe
+          if-no-files-found: error
+
+      - name: Upload the browser build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Street-Brawl-Maker-HTML5
+          path: out/Street-Brawl-Maker-HTML5.zip
+          if-no-files-found: error
+
+      - name: Publish the releases for download (dist branch)
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          exe_blob=$(git hash-object -w out/Street-Brawl-Maker-Windows.exe)
+          zip_blob=$(git hash-object -w out/Street-Brawl-Maker-HTML5.zip)
+          tree=$(printf '100644 blob %s\tStreet-Brawl-Maker-HTML5.zip\n100644 blob %s\tStreet-Brawl-Maker-Windows.exe\n' "$zip_blob" "$exe_blob" | git mktree)
+          commit=$(printf 'Windows desktop and HTML5 browser builds\n' | git commit-tree "$tree")
+          git push --force origin "${commit}:refs/heads/dist"
+
+      - name: Publish the GitHub release
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node --input-type=module -e "import fs from 'node:fs'; console.log(JSON.parse(fs.readFileSync('game.json', 'utf8')).version)")
+          tag="v${version}"
+          notes="Street Brawl Maker ${version} — a side-scrolling Final Fight-style beat 'em up with a built-in character animation editor. Play as Rex against five street punks using punch, kick, jump, flying kick and three special moves, with keyboard controls or an on-screen joystick and buttons on touch screens. Open Character Editor from the title or end screen to edit both built-in fighters: paint their ten 64x128 frames in a 256x512 sheet, swap palette colours with live recolouring, preview each frame in a loop with onion skinning, and drag or resize the hit and hurt boxes on punch, kick, flying kick and special frames so edits change combat in play mode. This release includes the standalone Windows desktop app and the HTML5 browser build."
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" out/Street-Brawl-Maker-Windows.exe out/Street-Brawl-Maker-HTML5.zip --clobber
+          else
+            gh release create "$tag" out/Street-Brawl-Maker-Windows.exe out/Street-Brawl-Maker-HTML5.zip --target "$GITHUB_SHA" --title "Street Brawl Maker ${tag}" --notes "$notes"
+          fi

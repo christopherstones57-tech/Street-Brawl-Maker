@@ -1,0 +1,11 @@
+node_modules/
+out/
+
+# Tauri desktop build inputs and outputs
+desktop/app/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
+desktop/src-tauri/icons/
+desktop/src-tauri/Cargo.lock
+
+.DS_Store

@@ -2,6 +2,9 @@
 // in scenes under src/scenes/.
 
 import { BootScene } from './scenes/BootScene.js';
+import { BrawlScene } from './scenes/BrawlScene.js';
+import { HudScene } from './scenes/HudScene.js';
+import { EditorScene } from './scenes/EditorScene.js';
 import { themeValue } from './theme.js';
 
 // On window so the running game can be inspected from outside the module graph.
@@ -9,6 +12,7 @@ window.game = new Phaser.Game({
   type: Phaser.AUTO,
   parent: 'stage',
   backgroundColor: themeValue('--bg'),
+  pixelArt: true,
 
   scale: {
     // The panel can be any shape, a phone's or a wide window's, and can change
@@ -31,10 +35,10 @@ window.game = new Phaser.Game({
 
   input: {
     // Phaser tracks one pointer by default, which silently breaks on-screen
-    // controls: holding a direction pad and tapping jump is two fingers down
-    // at once, and the second tap would never register.
+    // controls: holding a joystick and tapping jump is two fingers down at
+    // once, and the second tap would never register.
     activePointers: 3
   },
 
-  scene: [BootScene]
+  scene: [BootScene, BrawlScene, HudScene, EditorScene]
 });

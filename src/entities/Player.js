@@ -1,0 +1,309 @@
+// The built-in playable fighter. States: idle, run, jump, punch, kick,
+// flyingKick, special, hurt and dead. All input arrives as one shared intent
+// object, whether it came from the keyboard or the on-screen controls.
+
+import {
+  ATTACKS,
+  PHYSICS,
+  PLAYER,
+  attackBox
+} from '../combat.js';
+import { PLAYER_FRAMES } from '../art/characterArt.js';
+import { haptic } from '../haptics.js';
+import { Fighter } from './Fighter.js';
+
+export class Player extends Fighter {
+  constructor(scene, x, y) {
+    super(
+      scene,
+      x,
+      y,
+      'player',
+      PLAYER_FRAMES,
+      PLAYER.bodyWidth,
+      PLAYER.bodyHeight
+    );
+
+    this.maxHealth = PLAYER.maxHealth;
+    this.maxSpecials = PLAYER.maxSpecials;
+    this.health = this.maxHealth;
+    this.specials = this.maxSpecials;
+    this.hurtTime = 0;
+    this.invulnUntil = 0;
+    this.animTime = 0;
+    this.reset(x, y);
+  }
+
+  reset(x, y) {
+    this.scene.tweens.killTweensOf(this);
+    this.setActive(true).setVisible(true);
+    this.setAngle(0).setAlpha(1).setScale(1);
+    this.clearTint();
+
+    this.body.enable = true;
+    this.body.allowGravity = false;
+    this.grounded = true;
+    this.groundY = y;
+    this.body.reset(x, y);
+    this.body.setVelocity(0, 0);
+
+    this.health = this.maxHealth;
+    this.specials = this.maxSpecials;
+    this.hurtTime = 0;
+    this.invulnUntil = 0;
+    this.state = 'idle';
+    this.stateTime = 0;
+    this.animTime = 0;
+    this.hitSet.clear();
+    this.setFacing(1);
+    this.playFrame(PLAYER_FRAMES.idle[0]);
+    this.shadow.setVisible(true).setAlpha(0.34).setScale(1);
+    this.updateShadow();
+  }
+
+  /// Used by the title and end screens, when the world is frozen but the
+  /// fighter still breathes on the street.
+  idleAnimate(delta) {
+    this.animTime += delta;
+    this.stateTime += delta;
+    this.playLoop('idle', this.animTime, 2.2);
+    this.updateShadow();
+  }
+
+  invulnBlink(time) {
+    if (this.state === 'dead') return;
+    if (this.state === 'special') {
+      this.setAlpha(Math.floor(this.stateTime / 55) % 2 ? 0.78 : 1);
+      return;
+    }
+    if (time < this.invulnUntil) {
+      this.setAlpha(Math.floor(time / 70) % 2 ? 0.45 : 1);
+    } else {
+      this.setAlpha(1);
+    }
+  }
+
+  update(time, delta, intent) {
+    this.stateTime += delta;
+    this.invulnBlink(time);
+
+    // Landing check: the feet plane is groundY, so both jumps and flying
+    // kicks end the moment the Arcade body comes back down to it.
+    if (!this.grounded && this.body.velocity.y >= 0 && this.y >= this.groundY - 1) {
+      const wasFlying = this.state === 'flyingKick';
+      this.grounded = true;
+      this.body.allowGravity = false;
+      this.body.reset(this.x, this.groundY);
+      if (wasFlying || this.state === 'jump') {
+        this.state = 'idle';
+        this.stateTime = 0;
+      }
+      haptic('tick');
+    }
+
+    if (this.state === 'dead') {
+      this.setVelocityX(this.body.velocity.x * Math.max(0, 1 - delta * 0.004));
+      this.playFrame(PLAYER_FRAMES.ko[0]);
+      this.updateShadow();
+      return;
+    }
+
+    if (this.state === 'hurt') {
+      const damp = Math.max(0, 1 - delta * 0.007);
+      this.setVelocityX(this.body.velocity.x * damp);
+      this.playFrame(PLAYER_FRAMES.hurt[0]);
+      if (this.stateTime >= this.hurtTime) {
+        this.state = 'idle';
+        this.stateTime = 0;
+        this.setVelocityX(0);
+      }
+      this.updateShadow();
+      return;
+    }
+
+    if (
+      this.state === 'punch' ||
+      this.state === 'kick' ||
+      this.state === 'special'
+    ) {
+      this.updateGroundAttack();
+      this.updateShadow();
+      return;
+    }
+
+    if (this.state === 'flyingKick') {
+      this.playLoop('flyingKick', this.stateTime, 10);
+      this.setVelocityX(this.facing * PHYSICS.flySpeed);
+      this.updateShadow();
+      return;
+    }
+
+    // Free on the ground or in a normal jump.
+    const axis = Phaser.Math.Clamp(intent.axis || 0, -1, 1);
+    if (Math.abs(axis) > 0.15) this.setFacing(axis > 0 ? 1 : -1);
+
+    if (intent.special && this.grounded && this.specials > 0) {
+      this.startSpecial();
+      this.updateShadow();
+      return;
+    }
+    if (intent.flying) {
+      this.startFlyingKick();
+      this.updateShadow();
+      return;
+    }
+    if (intent.kick) {
+      this.startGroundAttack('kick');
+      this.updateShadow();
+      return;
+    }
+    if (intent.punch) {
+      this.startGroundAttack('punch');
+      this.updateShadow();
+      return;
+    }
+    if (intent.jump && this.grounded) {
+      this.startJump(axis);
+      this.updateShadow();
+      return;
+    }
+
+    if (!this.grounded) {
+      const targetVx = axis * PHYSICS.playerSpeed * 0.85;
+      this.setVelocityX(Phaser.Math.Linear(this.body.velocity.x, targetVx, 0.08));
+      this.playFrame(PLAYER_FRAMES.jump[0]);
+      this.updateShadow();
+      return;
+    }
+
+    if (Math.abs(axis) > 0.15) {
+      this.setVelocityX(axis * PHYSICS.playerSpeed);
+      if (this.state !== 'run') {
+        this.state = 'run';
+        this.stateTime = 0;
+      }
+      this.playLoop('run', this.stateTime, 7);
+    } else {
+      this.setVelocityX(0);
+      if (this.state !== 'idle') {
+        this.state = 'idle';
+        this.stateTime = 0;
+      }
+      this.playLoop('idle', this.stateTime, 2.2);
+    }
+    this.updateShadow();
+  }
+
+  startJump(axis) {
+    this.state = 'jump';
+    this.stateTime = 0;
+    this.setAirborne();
+    this.setVelocityX(axis * PHYSICS.playerSpeed * 0.85);
+    this.setVelocityY(PHYSICS.jumpVelocity);
+    this.playFrame(PLAYER_FRAMES.jump[0]);
+    haptic('tick');
+  }
+
+  startGroundAttack(kind) {
+    const def = ATTACKS[kind];
+    this.state = kind;
+    this.stateTime = 0;
+    this.hitSet.clear();
+    this.setVelocityX(this.facing * def.lunge * 3);
+    this.playFrame(PLAYER_FRAMES[def.anim][0]);
+  }
+
+  updateGroundAttack() {
+    const def = this.state === 'special' ? ATTACKS.special : ATTACKS[this.state];
+    if (this.stateTime < 85) {
+      this.setVelocityX(this.facing * (def.lunge || 0) * 3);
+    } else {
+      this.setVelocityX(0);
+    }
+
+    if (this.state === 'special') {
+      this.playFrame(PLAYER_FRAMES.special[0]);
+    } else {
+      const frames = PLAYER_FRAMES[def.anim];
+      this.playFrame(frames[0]);
+    }
+
+    if (this.stateTime >= def.duration) {
+      this.state = 'idle';
+      this.stateTime = 0;
+      this.setVelocityX(0);
+      this.setAlpha(1);
+    }
+  }
+
+  startFlyingKick() {
+    this.state = 'flyingKick';
+    this.stateTime = 0;
+    this.hitSet.clear();
+    if (this.grounded) this.setAirborne();
+    this.setVelocityX(this.facing * PHYSICS.flySpeed);
+    this.setVelocityY(PHYSICS.flyJump);
+    this.playFrame(PLAYER_FRAMES.flyingKick[0]);
+    haptic('tick');
+  }
+
+  startSpecial() {
+    const def = ATTACKS.special;
+    this.specials -= 1;
+    this.state = 'special';
+    this.stateTime = 0;
+    this.hitSet.clear();
+    this.setVelocityX(0);
+    this.invulnUntil = this.scene.time.now + def.duration + 250;
+    this.playFrame(PLAYER_FRAMES.special[0]);
+    haptic('charge');
+    if (this.scene.onPlayerSpecial) this.scene.onPlayerSpecial(this);
+  }
+
+  /// The live hitbox while an attack is in its active window, or null.
+  currentAttackBox() {
+    let def = null;
+    let key = null;
+    if (this.state === 'special') {
+      def = ATTACKS.special;
+      key = 'special';
+      if (this.stateTime < def.activeStart || this.stateTime > def.activeEnd) return null;
+    } else if (this.state === 'punch' || this.state === 'kick') {
+      def = ATTACKS[this.state];
+      key = this.state;
+      if (this.stateTime < def.activeStart || this.stateTime > def.activeEnd) return null;
+    } else if (this.state === 'flyingKick') {
+      def = ATTACKS.flyingKick;
+      key = 'flyingKick';
+      if (this.stateTime < 50) return null;
+    } else {
+      return null;
+    }
+    return { def, box: attackBox(this, key), hitSet: this.hitSet };
+  }
+
+  takeHit(damage, sourceX, knockback, stun, time) {
+    if (this.state === 'dead') return false;
+    if (time < this.invulnUntil) return false;
+
+    this.health = Math.max(0, this.health - damage);
+    this.invulnUntil = time + 950;
+    this.hurtTime = stun;
+    this.stateTime = 0;
+
+    if (!this.grounded) {
+      this.grounded = true;
+      this.body.allowGravity = false;
+      this.body.setVelocityY(0);
+      this.body.reset(this.x, this.groundY);
+    }
+
+    this.state = this.health <= 0 ? 'dead' : 'hurt';
+    const dir = this.x < sourceX ? -1 : 1;
+    this.setVelocityX(dir * knockback);
+    this.setFacing(sourceX >= this.x ? 1 : -1);
+    this.flash(0xffffff, 80);
+    this.playFrame(PLAYER_FRAMES[this.state === 'dead' ? 'ko' : 'hurt'][0]);
+    return true;
+  }
+}
