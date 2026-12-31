@@ -1,10 +1,11 @@
 // First scene: prepares the editable character sheets (from the PNG sprite
-// sheets in characters/, with painted fallbacks) and prop library, then hands
-// over to the brawl.
+// sheets in characters/, with painted fallbacks), the high-resolution houses
+// and props from houses/ and props/, and the rest of the prop library, then
+// hands over to the brawl.
 
 import { ensureCharacterStoreLoaded } from '../art/characterArt.js';
 import { ensureDemoArtLoaded } from '../art/demoArt.js';
-import { buildBuiltinProps } from '../art/propArt.js';
+import { ensureBuiltinPropsLoaded, buildBuiltinProps } from '../props/imageProps.js';
 import { buildStageTextures } from '../art/stageArt.js';
 import { propStore } from '../props/propStore.js';
 import { stageStore } from '../stage/stageStore.js';
@@ -26,6 +27,7 @@ export class BootScene extends Phaser.Scene {
       .setOrigin(0.5);
     await ensureCharacterStoreLoaded();
     await ensureDemoArtLoaded();
+    await ensureBuiltinPropsLoaded();
     loading.destroy();
     if (!propStore.ready) {
       propStore.init(buildBuiltinProps());

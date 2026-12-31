@@ -13,7 +13,7 @@ import {
   MAX_WAVE_BOSSES,
   BREAKABLE
 } from '../combat.js';
-import { buildBuiltinProps } from '../art/propArt.js';
+import { buildBuiltinProps } from '../props/imageProps.js';
 import { ensureCharacterStore } from '../art/characterArt.js';
 import { characterStore } from '../characters/characterStore.js';
 import { enemyProfile } from '../characters/roster.js';
@@ -128,6 +128,7 @@ export class StageEditorScene extends Phaser.Scene {
     this.uiTextures = [];
     this.panelTextures = [];
     this.propCache = new Map();
+    this.propPreviewCache = new Map();
     this.drag = null;
     this.overviewDrag = null;
     this.hoverWorld = null;
@@ -217,6 +218,32 @@ export class StageEditorScene extends Phaser.Scene {
     if (!prop) return null;
     const canvas = renderPropCanvas(prop);
     this.propCache.set(propId, canvas);
+    return canvas;
+  }
+
+  /// A screen-sized copy of a full-resolution picture prop for the live
+  /// editor viewport, so redrawing the preview never rescales the huge source
+  /// picture every frame. The game itself still draws the original canvas.
+  getPropPreviewCanvas(propId) {
+    const prop = propStore.get(propId);
+    if (!prop) return null;
+    if (!prop.imageBacked) return this.getPropCanvas(propId);
+    if (this.propPreviewCache.has(propId)) return this.propPreviewCache.get(propId);
+    const src = this.getPropCanvas(propId);
+    if (!src) return null;
+    const maxDim = 1024;
+    const scale = Math.min(1, maxDim / Math.max(prop.width, prop.height));
+    let canvas = src;
+    if (scale < 1) {
+      canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(prop.width * scale));
+      canvas.height = Math.max(1, Math.round(prop.height * scale));
+      const ctx = canvas.getContext('2d');
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(src, 0, 0, prop.width, prop.height, 0, 0, canvas.width, canvas.height);
+    }
+    this.propPreviewCache.set(propId, canvas);
     return canvas;
   }
 
@@ -675,21 +702,44 @@ export class StageEditorScene extends Phaser.Scene {
       });
       this.panelContent.add(cell);
 
-      const tex = this.createCanvasTexture(
-        `stageui-thumb-${i}`,
-        prop.width,
-        prop.height,
-        this.panelTextures
-      );
-      const src = this.getPropCanvas(prop.id);
-      if (src) tex.ctx.drawImage(src, 0, 0);
-      if (tex.texture.refresh) tex.texture.refresh();
       const maxW = Math.max(8, cellW - 6);
       const maxH = Math.max(10, cellH - 16);
       const fit = Math.min(maxW / prop.width, maxH / prop.height);
+      const dw = Math.max(4, prop.width * fit);
+      const dh = Math.max(4, prop.height * fit);
+      const src = this.getPropPreviewCanvas(prop.id);
+      let tex;
+      if (prop.imageBacked) {
+        // Draw a full-resolution picture straight into a small smooth
+        // thumbnail instead of allocating a full-size canvas for every cell.
+        const tw = Math.max(2, Math.ceil(dw * 2));
+        const th = Math.max(2, Math.ceil(dh * 2));
+        tex = this.createCanvasTexture(`stageui-thumb-${i}`, tw, th, this.panelTextures);
+        tex.ctx.imageSmoothingEnabled = true;
+        tex.ctx.imageSmoothingQuality = 'high';
+        if (src) tex.ctx.drawImage(src, 0, 0, src.width, src.height, 0, 0, tw, th);
+        if (
+          tex.texture &&
+          tex.texture.setFilter &&
+          typeof Phaser !== 'undefined' &&
+          Phaser.Textures &&
+          Phaser.Textures.FilterMode
+        ) {
+          tex.texture.setFilter(Phaser.Textures.FilterMode.LINEAR);
+        }
+      } else {
+        tex = this.createCanvasTexture(
+          `stageui-thumb-${i}`,
+          prop.width,
+          prop.height,
+          this.panelTextures
+        );
+        if (src) tex.ctx.drawImage(src, 0, 0);
+      }
+      if (tex.texture.refresh) tex.texture.refresh();
       const img = this.add
         .image(x + cellW / 2, y + 2 + maxH / 2, tex.key)
-        .setDisplaySize(Math.max(4, prop.width * fit), Math.max(4, prop.height * fit));
+        .setDisplaySize(dw, dh);
       this.panelContent.add(img);
       const label = this.makeText(
         x + cellW / 2,
@@ -894,8 +944,15 @@ export class StageEditorScene extends Phaser.Scene {
   adjustPropScale(delta) {
     const item = this.selectedProp();
     if (!item) return;
+    const prop = propStore.get(item.propId);
+    const current = item.scale || 1;
+    const imageBacked = Boolean(prop && prop.imageBacked);
+    const step = imageBacked ? Math.max(0.01, current * 0.1) : Math.abs(delta);
+    const next = current + (delta < 0 ? -step : step);
+    const min = imageBacked ? 0.01 : 0.5;
+    const precision = imageBacked ? 1000 : 100;
     this.pushUndo();
-    item.scale = clamp(Math.round(((item.scale || 1) + delta) * 100) / 100, 0.5, 6);
+    item.scale = clamp(Math.round(next * precision) / precision, min, 6);
     haptic('tick');
     this.rebuildPanel();
     this.viewDirty = true;
@@ -1763,14 +1820,20 @@ export class StageEditorScene extends Phaser.Scene {
         const item = d.item;
         const prop = propStore.get(item.propId);
         if (!prop) continue;
-        const src = this.getPropCanvas(prop.id);
+        const src = this.getPropPreviewCanvas(prop.id);
         if (!src) continue;
         const sc = item.scale || 1;
         const sx = (item.x - panX) * zoom;
         const sy = (item.y - STAGE_EDIT_TOP) * zoom;
         const dw = prop.width * sc * zoom;
         const dh = prop.height * sc * zoom;
-        ctx.drawImage(src, 0, 0, prop.width, prop.height, sx - dw / 2, sy - dh, dw, dh);
+        if (prop.imageBacked) {
+          // Full-resolution picture props scale smoothly so their detail shows.
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
+        }
+        ctx.drawImage(src, 0, 0, src.width, src.height, sx - dw / 2, sy - dh, dw, dh);
+        if (prop.imageBacked) ctx.imageSmoothingEnabled = false;
       }
     }
 
@@ -1897,7 +1960,7 @@ export class StageEditorScene extends Phaser.Scene {
       const hw = this.hoverWorld;
       if (this.tool === 'place-prop' && this.selectedPropId) {
         const prop = propStore.get(this.selectedPropId);
-        const src = this.getPropCanvas(this.selectedPropId);
+        const src = this.getPropPreviewCanvas(this.selectedPropId);
         if (prop && src) {
           const sc = defaultScaleForProp(prop.id);
           const wx = clamp(hw.x, 0, stage.width);
@@ -1908,7 +1971,11 @@ export class StageEditorScene extends Phaser.Scene {
           const dh = prop.height * sc * zoom;
           ctx.save();
           ctx.globalAlpha = 0.55;
-          ctx.drawImage(src, 0, 0, prop.width, prop.height, sx - dw / 2, sy - dh, dw, dh);
+          if (prop.imageBacked) {
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'high';
+          }
+          ctx.drawImage(src, 0, 0, src.width, src.height, sx - dw / 2, sy - dh, dw, dh);
           ctx.restore();
         }
       } else {

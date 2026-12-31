@@ -1,6 +1,6 @@
 // Code-drawn pixel art for the street: sky gradient, far skyline, the road
-// surface and combat effect textures. Buildings and roadside objects live in
-// the editable prop library (src/art/propArt.js) instead.
+// surface and combat effect textures. Houses and props live in the prop
+// library (src/props/imageProps.js and src/props/propStore.js) instead.
 
 function hash(n) {
   const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;

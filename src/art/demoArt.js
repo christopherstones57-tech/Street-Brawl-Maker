@@ -1,9 +1,9 @@
-// The built-in demo's artwork: the houses, street props, clouds and animated
-// GIFs baked into small indexed pixel buffers (see demoArtData.js). The props
-// join the built-in prop library and the default stage places them along the
-// street, while the clouds and animated skyline pictures back its layers.
-// Decoding is asynchronous (gzip), so BootScene awaits ensureDemoArtLoaded()
-// before the prop store is filled.
+// The baked demo artwork: the cloud strips and animated skyline layers, plus
+// the dimensions of the old baked props kept only to recognise and upgrade
+// older saves. Houses and street props now come from the high-resolution
+// pictures in houses/ and props/ (see src/props/imageProps.js). Decoding is
+// asynchronous (gzip), so BootScene awaits ensureDemoArtLoaded() before the
+// stage layers are used.
 
 import { PALETTE_SIZE, hexToRgb } from '../characters/characterStore.js';
 import { DEMO_ART_CHUNKS } from './demoArtData.js';
@@ -40,21 +40,42 @@ export const DEMO_ROADSIDE_IDS = [
   'ladder-red'
 ];
 
-/// The code-drawn built-in props that were replaced by the baked artwork.
-/// Saved projects drop them from the prop library, and placed ones in a stage
-/// are swapped for the demo prop named here so older streets show the real
-/// artwork instead of the retired drawings.
-export const RETIRED_DEMO_PROPS = {
-  'brick-house': 'house-peach',
-  storefront: 'shop-fruit',
-  hotel: 'baths',
-  arcade: 'video-arcade',
-  office: 'highrise',
-  bench: 'street-bench',
-  'fire-hydrant': 'hydrant',
-  'telephone-box': 'phone-box',
-  tree: 'tree-oak'
-};
+/// The old baked buildings and street props that were retired when the game
+/// moved to the high-resolution pictures in houses/ and props/. Saved projects
+/// drop them from the prop library, and placed old buildings are swapped for
+/// the houses in houses/ so older streets keep their houses.
+export const OLD_BUILDING_PROP_IDS = [
+  ...DEMO_BUILDING_IDS,
+  'brick-house',
+  'storefront',
+  'hotel',
+  'arcade',
+  'office'
+];
+
+export const OLD_ROADSIDE_PROP_IDS = [
+  ...DEMO_ROADSIDE_IDS,
+  'streetlight',
+  'trash-can',
+  'parked-car',
+  'sign',
+  'bench',
+  'tree',
+  'fire-hydrant',
+  'telephone-box'
+];
+
+export function isRetiredBuildingProp(id) {
+  return OLD_BUILDING_PROP_IDS.includes(id);
+}
+
+export function isRetiredRoadsideProp(id) {
+  return OLD_ROADSIDE_PROP_IDS.includes(id);
+}
+
+export function isRetiredDemoProp(id) {
+  return id === 'dog' || isRetiredBuildingProp(id) || isRetiredRoadsideProp(id);
+}
 
 export const DEMO_LAYER_KEYS = {
   clouds: 'builtin:clouds',
@@ -67,10 +88,6 @@ const demoLayers = new Map();
 
 let loaded = false;
 let loadPromise = null;
-
-function isBuildingId(id) {
-  return DEMO_BUILDING_IDS.includes(id);
-}
 
 function base64ToBytes(text) {
   const bin = atob(text);
@@ -253,9 +270,9 @@ async function decodeAllChunks() {
   return { props, scales, layers };
 }
 
-/// Decode the baked artwork once so the built-in prop library and the demo
-/// stage layers can use it. Resolves true when the art is ready, false when
-/// decompression failed (the code-drawn fallback is used then).
+/// Decode the baked artwork once so the clouds, skyline and old-save
+/// metadata are ready. Resolves true when the art is ready, false when
+/// decompression failed.
 export function ensureDemoArtLoaded() {
   if (loaded) return Promise.resolve(demoProps.length > 0 || demoLayers.size > 0);
   if (!loadPromise) {
@@ -281,14 +298,11 @@ export function isDemoArtLoaded() {
   return loaded;
 }
 
-/// The built-in demo props decoded from the baked artwork, ready for
-/// propStore.init() alongside the code-drawn props.
-export function buildDemoProps() {
-  return demoProps.map((prop) => ({ ...prop }));
-}
-
-export function isDemoBuildingProp(id) {
-  return DEMO_BUILDING_IDS.includes(id);
+/// The stored size of an old baked demo prop, used to recognise untouched
+/// demo stages saved before the houses/ and props/ pictures replaced them.
+export function demoArtDimensions(propId) {
+  const prop = demoProps.find((p) => p.id === propId);
+  return prop ? { width: prop.width, height: prop.height } : null;
 }
 
 export function demoArtScale(propId) {

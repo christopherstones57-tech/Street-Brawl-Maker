@@ -13,7 +13,7 @@ import {
   rgbToHex
 } from '../characters/characterStore.js';
 import { ensureCharacterStore } from '../art/characterArt.js';
-import { buildBuiltinProps } from '../art/propArt.js';
+import { buildBuiltinProps } from '../props/imageProps.js';
 import { saveProject } from '../project/projectStore.js';
 import { propStore } from '../props/propStore.js';
 import { drawPropModel } from '../props/propRenderer.js';
@@ -65,8 +65,8 @@ export class PropEditorScene extends Phaser.Scene {
     if (!characterStore.ready) {
       ensureCharacterStore();
     }
-    const ids = propStore.ids();
-    if (this.selectedPropId === undefined || !propStore.get(this.selectedPropId)) {
+    const ids = propStore.editableIds();
+    if (this.selectedPropId === undefined || ids.indexOf(this.selectedPropId) < 0) {
       this.selectedPropId = ids[0];
     }
     if (this.tool === undefined) this.tool = 'draw';
@@ -347,7 +347,7 @@ export class PropEditorScene extends Phaser.Scene {
       const info = this.makeText(
         importX - 10,
         topH / 2,
-        `${propStore.count()} PROPS | 256-COLOR PALETTE`,
+        `${propStore.editableIds().length} PROPS | 256-COLOR PALETTE`,
         { fontStyle: 'bold', fontSize: '10px', color: '#94a3b8' }
       ).setOrigin(1, 0.5);
       this.root.add(info);
@@ -367,7 +367,7 @@ export class PropEditorScene extends Phaser.Scene {
     const innerH = box.h - pad * 2;
     const headerH = 18;
 
-    const ids = propStore.ids();
+    const ids = propStore.editableIds();
     const cols = wide
       ? Math.max(1, Math.min(2, Math.floor((innerW + LIB_GAP) / 56)))
       : Math.max(2, Math.min(6, Math.floor((innerW + LIB_GAP) / 62)));
@@ -492,7 +492,8 @@ export class PropEditorScene extends Phaser.Scene {
   }
 
   selectProp(id) {
-    if (!propStore.get(id) || id === this.selectedPropId) return;
+    const chosen = propStore.get(id);
+    if (!chosen || chosen.imageBacked || id === this.selectedPropId) return;
     playSfx('click');
     this.selectedPropId = id;
     this.page = 0;
@@ -571,7 +572,22 @@ export class PropEditorScene extends Phaser.Scene {
     const region = this.regions.center;
     this.addPanel(region.x, region.y, region.w, region.h, COL.canvasBg, COL.border);
     const prop = this.activeProp();
-    if (!prop) return;
+    if (!prop) {
+      const msg = this.makeText(
+        region.x + region.w / 2,
+        region.y + region.h / 2,
+        'NO EDITABLE PIXEL PROPS\nTAP IMPORT PNG TO ADD ONE\n\nHOUSES & PROPS ARE IN STAGE EDITOR',
+        {
+          fontStyle: 'bold',
+          fontSize: '11px',
+          color: '#94a3b8',
+          align: 'center',
+          lineSpacing: 3
+        }
+      ).setOrigin(0.5);
+      this.root.add(msg);
+      return;
+    }
 
     const availW = region.w - 8;
     const availH = region.h - 8;
@@ -1270,7 +1286,7 @@ export class PropEditorScene extends Phaser.Scene {
       prop.palette[1] = this.firstPaletteHex(prop) || '#ffffff';
     }
     const pageSize = this.libraryPageSize || 8;
-    const total = propStore.ids().length;
+    const total = propStore.editableIds().length;
     this.libraryPage = Math.max(0, Math.floor((total - 1) / pageSize));
     haptic('impact');
     this.buildUI();

@@ -1,6 +1,7 @@
-// Draws indexed props with their current palette: into editor canvases, HUD
-// thumbnails and the brawl's street textures. Edits made in the prop editor
-// are picked up the next time the textures are refreshed.
+// Draws props: indexed pixel-art props with their current palette, and the
+// full-resolution picture props loaded from houses/ and props/ straight from
+// their canvases with smooth scaling so their detail is kept. Edits made in
+// the prop editor are picked up the next time the textures are refreshed.
 
 import { propStore } from './propStore.js';
 import { PALETTE_SIZE, hexToRgb } from '../characters/characterStore.js';
@@ -52,6 +53,16 @@ export function propTextureKey(id) {
 /// Draw one prop model at the requested rectangle on any 2D canvas.
 export function drawPropModel(ctx, prop, dx, dy, dw, dh, alpha = 1) {
   if (!prop) return;
+  if (prop.imageBacked) {
+    if (!prop.image) return;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(prop.image, 0, 0, prop.width, prop.height, dx, dy, dw, dh);
+    ctx.restore();
+    return;
+  }
   ensureScratch();
   if (scratchCanvas.width < prop.width || scratchCanvas.height < prop.height) {
     scratchCanvas.width = Math.max(scratchCanvas.width, prop.width);
@@ -75,8 +86,16 @@ export function drawProp(ctx, propId, dx, dy, dw, dh, alpha = 1) {
   if (prop) drawPropModel(ctx, prop, dx, dy, dw, dh, alpha);
 }
 
-/// Flatten one indexed prop into an RGBA canvas at its native size.
+/// Flatten one indexed prop into an RGBA canvas at its native size. A
+/// full-resolution picture prop already is its own native canvas.
 export function renderPropCanvas(prop) {
+  if (prop.imageBacked) {
+    if (prop.image) return prop.image;
+    const empty = document.createElement('canvas');
+    empty.width = Math.max(1, prop.width);
+    empty.height = Math.max(1, prop.height);
+    return empty;
+  }
   const canvas = document.createElement('canvas');
   canvas.width = prop.width;
   canvas.height = prop.height;
@@ -88,11 +107,28 @@ export function renderPropCanvas(prop) {
 
 /// Register/replace a texture for every prop in the store. Call at boot and
 /// whenever the street is rebuilt so palette edits show up in the game.
+/// Picture props keep their full-resolution texture with smooth filtering.
 export function refreshPropTextures(scene) {
   for (const id of propStore.ids()) {
     const prop = propStore.get(id);
     if (!prop) continue;
     const key = propTextureKey(id);
+    if (prop.imageBacked) {
+      let tex = scene.textures.exists(key) ? scene.textures.get(key) : null;
+      if (!tex) {
+        tex = scene.textures.addCanvas(key, renderPropCanvas(prop));
+      }
+      if (
+        tex &&
+        tex.setFilter &&
+        typeof Phaser !== 'undefined' &&
+        Phaser.Textures &&
+        Phaser.Textures.FilterMode
+      ) {
+        tex.setFilter(Phaser.Textures.FilterMode.LINEAR);
+      }
+      continue;
+    }
     if (scene.textures.exists(key)) scene.textures.remove(key);
     scene.textures.addCanvas(key, renderPropCanvas(prop));
   }

@@ -1,8 +1,10 @@
-// Prop data shared by the prop editor and the brawl street. Every prop is an
-// indexed image of arbitrary size up to 128x128 pixels: a flat Uint8Array of
-// palette slots plus a 256-slot palette (slot 0 transparent, 1..255 colours).
-// Built-in roadside props are registered at boot; imported props are added to
-// the same store and stay with the project for the session.
+// Prop data shared by the prop editor and the brawl street. A prop is either
+// an indexed pixel-art image (up to 128x128: a flat Uint8Array of palette
+// slots plus a 256-slot palette, slot 0 transparent) or a high-quality image
+// prop loaded at full resolution from the houses/ and props/ folders (it keeps
+// its own canvas as drawn from the picture, with no resizing or palette
+// reduction). Built-in props are registered at boot; imported props are added
+// to the same store and stay with the project for the session.
 
 import { PALETTE_SIZE } from '../characters/characterStore.js';
 
@@ -15,6 +17,20 @@ let customCounter = 0;
 function makeProp(data) {
   const width = data.width;
   const height = data.height;
+  if (data.imageBacked) {
+    return {
+      id: data.id,
+      name: data.name,
+      width,
+      height,
+      image: data.image || null,
+      imageBacked: true,
+      kind: data.kind === 'house' ? 'house' : 'prop',
+      pixels: null,
+      palette: null,
+      builtin: Boolean(data.builtin)
+    };
+  }
   const pixels = new Uint8Array(width * height);
   if (data.pixels) {
     pixels.set(data.pixels.subarray(0, pixels.length));
@@ -31,6 +47,9 @@ function makeProp(data) {
     name: data.name,
     width,
     height,
+    image: null,
+    imageBacked: false,
+    kind: 'prop',
     pixels,
     palette,
     builtin: Boolean(data.builtin)
@@ -59,20 +78,41 @@ export const propStore = {
     return [...props.keys()];
   },
 
+  /// The props that can be edited on the pixel canvas: every imported or
+  /// pixel-art prop, leaving out the full-resolution picture props.
+  editableIds() {
+    const out = [];
+    for (const [id, prop] of props) {
+      if (!prop.imageBacked) out.push(id);
+    }
+    return out;
+  },
+
   count() {
     return props.size;
   },
 
   /// Replace the stored prop library with saved entries (pixels and palette
   /// already decoded), keeping any built-in prop the list does not include.
-  /// Returns false when nothing usable was supplied, leaving the store as is.
+  /// Full-resolution image props are loaded from their folders at boot, so a
+  /// saved entry for one keeps the loaded copy. Returns false when nothing
+  /// usable was supplied, leaving the store as is.
   restore(list) {
     if (!Array.isArray(list)) return false;
     const next = new Map();
+    let usable = 0;
     for (const entry of list) {
       if (!entry || typeof entry !== 'object') continue;
       const id = typeof entry.id === 'string' ? entry.id.trim() : '';
       if (!id || id.length > 60 || next.has(id)) continue;
+      if (entry.imageBacked) {
+        const loaded = props.get(id);
+        if (loaded && loaded.imageBacked) {
+          next.set(id, loaded);
+          usable += 1;
+        }
+        continue;
+      }
       const width = Math.round(Number(entry.width));
       const height = Math.round(Number(entry.height));
       if (
@@ -103,11 +143,12 @@ export const propStore = {
           builtin: Boolean(entry.builtin)
         })
       );
+      usable += 1;
     }
-    if (next.size === 0) return false;
     for (const [id, prop] of props) {
       if (prop.builtin && !next.has(id)) next.set(id, prop);
     }
+    if (usable === 0 && next.size === 0) return false;
     let maxCustom = 0;
     for (const id of next.keys()) {
       const m = /^prop-custom-(\d+)$/.exec(id);

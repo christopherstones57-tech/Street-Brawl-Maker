@@ -17,10 +17,17 @@ import {
   DEMO_BUILDING_IDS,
   DEMO_ROADSIDE_IDS,
   DEMO_LAYER_KEYS,
-  RETIRED_DEMO_PROPS,
+  OLD_BUILDING_PROP_IDS,
+  OLD_ROADSIDE_PROP_IDS,
   demoArtScale,
-  isDemoBuildingProp
+  demoArtDimensions
 } from '../art/demoArt.js';
+
+// Default world size of a high-resolution picture prop (its longest side),
+// so a large source picture is placed at a sensible size on the street and
+// the scale buttons can then adjust it from there.
+const HOUSE_TARGET_SIZE = 256;
+const PROP_TARGET_SIZE = 160;
 
 export const STAGE_EDIT_TOP = -350;
 export const STAGE_EDIT_BOTTOM = 240;
@@ -46,12 +53,19 @@ export function obstacleFootprint(prop, item) {
 }
 
 export function defaultScaleForProp(propId) {
+  const prop = propStore.get(propId);
+  if (prop && prop.imageBacked) {
+    const target = prop.kind === 'house' ? HOUSE_TARGET_SIZE : PROP_TARGET_SIZE;
+    const scale = target / Math.max(1, Math.max(prop.width, prop.height));
+    return Math.round(Math.max(0.01, Math.min(6, scale)) * 1000) / 1000;
+  }
   const artScale = demoArtScale(propId);
   return artScale > 0 ? artScale : 2;
 }
 
 export function defaultDepthForProp(propId) {
-  return isDemoBuildingProp(propId) ? -50 : -24;
+  const prop = propStore.get(propId);
+  return prop && prop.kind === 'house' ? -50 : -24;
 }
 
 /// A brand-new project is just the road: no sky, clouds, props, houses or
@@ -100,16 +114,17 @@ function buildDemoDefaultStage() {
     waves: []
   };
 
-  const buildingIds = DEMO_BUILDING_IDS.filter((id) => propStore.get(id));
+  const buildingIds = DEMO_BUILDING_IDS.filter((id) => demoArtDimensions(id));
   let cursor = -44;
   let i = 0;
   while (buildingIds.length > 0 && cursor < STAGE_WIDTH + 80) {
-    const prop = propStore.get(buildingIds[i % buildingIds.length]);
-    const scale = defaultScaleForProp(prop.id);
-    const w = prop.width * scale;
+    const propId = buildingIds[i % buildingIds.length];
+    const dims = demoArtDimensions(propId);
+    const scale = defaultScaleForProp(propId);
+    const w = dims.width * scale;
     stage.props.push({
       id: `prop-b-${i + 1}`,
-      propId: prop.id,
+      propId,
       x: Math.round(cursor + w / 2),
       y: 10,
       scale,
@@ -122,32 +137,29 @@ function buildDemoDefaultStage() {
     i++;
   }
 
-  const roadsideIds = DEMO_ROADSIDE_IDS.filter((id) => propStore.get(id));
+  const roadsideIds = DEMO_ROADSIDE_IDS.filter((id) => demoArtDimensions(id));
   if (roadsideIds.length > 0) {
     let rx = 96;
     let n = 0;
     while (rx < STAGE_WIDTH - 40) {
-      const prop = propStore.get(roadsideIds[n % roadsideIds.length]);
-      if (prop) {
-        stage.props.push({
-          id: `prop-r-${n + 1}`,
-          propId: prop.id,
-          x: Math.round(rx),
-          y: 22,
-          scale: defaultScaleForProp(prop.id),
-          depth: -24,
-          solid: false,
-          breakable: false,
-          health: BREAKABLE.defaultHealth
-        });
-      }
+      const propId = roadsideIds[n % roadsideIds.length];
+      stage.props.push({
+        id: `prop-r-${n + 1}`,
+        propId,
+        x: Math.round(rx),
+        y: 22,
+        scale: defaultScaleForProp(propId),
+        depth: -24,
+        solid: false,
+        breakable: false,
+        health: BREAKABLE.defaultHealth
+      });
       n++;
       rx += 150 + (n % 3) * 28;
     }
   }
 
   const addSolid = (propId, x, y) => {
-    if (!propStore.get(propId)) return;
     stage.props.push({
       id: `prop-o-${stage.props.length + 1}`,
       propId,
@@ -419,18 +431,40 @@ export const stageStore = {
       });
     }
 
+    // The houses available now. An old stage's buildings are swapped for
+    // these so it keeps its houses, while the retired roadside props go.
+    const houseIds = propStore.ids().filter((id) => {
+      const p = propStore.get(id);
+      return p && p.kind === 'house';
+    });
+    const oldHouseMatch = {
+      'shop-fruit': 'arcade-fruit-and-veg-shop',
+      'house-peach': 'arcade-house-variation-01-peach-gable',
+      'video-arcade': 'arcade-video-game-arcade',
+      'shop-launderette': 'arcade-launderette',
+      'shop-phone': 'arcade-mobile-phone-shop',
+      'shop-pawn': 'arcade-pawn-shop'
+    };
+
     const propsList = [];
     for (const item of saved.props) {
       if (!item || typeof item !== 'object') continue;
       let propId =
         typeof item.propId === 'string' ? item.propId.trim().slice(0, 60) : '';
       if (!propId) continue;
-      // The street dog was removed from the game; retired code-drawn houses
-      // and props are swapped for the baked demo artwork so an older street
-      // shows the real pictures.
+      // The street dog was removed and the old built-in props were retired
+      // when the high-resolution pictures in houses/ and props/ took over.
       if (propId === 'dog') continue;
-      const retired = RETIRED_DEMO_PROPS[propId];
-      if (retired) propId = retired;
+      if (OLD_ROADSIDE_PROP_IDS.includes(propId)) continue;
+      let swapped = false;
+      const oldBuildingIndex = OLD_BUILDING_PROP_IDS.indexOf(propId);
+      if (oldBuildingIndex >= 0) {
+        if (houseIds.length === 0) continue;
+        const matched = oldHouseMatch[propId];
+        const direct = matched ? houseIds.find((id) => id.endsWith(matched)) : null;
+        propId = direct || houseIds[oldBuildingIndex % houseIds.length];
+        swapped = true;
+      }
       const rawX = finiteNumber(item.x, NaN);
       const rawY = finiteNumber(item.y, NaN);
       if (!Number.isFinite(rawX) || !Number.isFinite(rawY)) continue;
@@ -441,9 +475,11 @@ export const stageStore = {
       const y = solid
         ? Math.max(LANE_MIN_Y + 4, Math.min(LANE_MAX_Y - 4, Math.round(rawY)))
         : Math.max(0, Math.min(LANE_MAX_Y, Math.round(rawY)));
-      const scale = retired
+      const prop = propStore.get(propId);
+      const minScale = prop && prop.imageBacked ? 0.01 : 0.5;
+      const scale = swapped
         ? defaultScaleForProp(propId)
-        : Math.max(0.5, Math.min(6, finiteNumber(item.scale, 1)));
+        : Math.max(minScale, Math.min(6, finiteNumber(item.scale, 1)));
       propsList.push({
         id,
         propId,

@@ -24,7 +24,7 @@ import {
   boxesOverlap,
   hurtBox
 } from '../combat.js';
-import { buildBuiltinProps } from '../art/propArt.js';
+import { buildBuiltinProps } from '../props/imageProps.js';
 import { ensureCharacterStore } from '../art/characterArt.js';
 import { refreshCharacterTextures } from '../characters/characterRenderer.js';
 import { characterStore } from '../characters/characterStore.js';

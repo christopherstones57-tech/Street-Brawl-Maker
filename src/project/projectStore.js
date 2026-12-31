@@ -13,8 +13,8 @@ import {
 } from '../characters/characterStore.js';
 import { isBuiltinCharacterId } from '../characters/roster.js';
 import { propStore, PROP_MAX_SIZE } from '../props/propStore.js';
-import { buildBuiltinProps } from '../art/propArt.js';
-import { RETIRED_DEMO_PROPS } from '../art/demoArt.js';
+import { buildBuiltinProps } from '../props/imageProps.js';
+import { isRetiredDemoProp } from '../art/demoArt.js';
 import { stageStore, isLegacyDemoStage, isDemoDefaultStage } from '../stage/stageStore.js';
 import {
   getMusicVolume,
@@ -176,6 +176,17 @@ export function serializeProject() {
   });
   const props = propStore.ids().map((id) => {
     const prop = propStore.get(id);
+    if (prop.imageBacked) {
+      return {
+        id: prop.id,
+        name: prop.name,
+        width: prop.width,
+        height: prop.height,
+        builtin: true,
+        imageBacked: true,
+        kind: prop.kind
+      };
+    }
     return {
       id: prop.id,
       name: prop.name,
@@ -252,22 +263,29 @@ function prepareProps(list) {
     if (!item || typeof item !== 'object') continue;
     const id = typeof item.id === 'string' ? item.id.trim() : '';
     if (!id || id.length > 60) continue;
-    // The baked street dog and the retired code-drawn houses and props are no
-    // longer part of the built-in library; drop them from older saves so the
-    // prop editor and streets only show the real artwork.
-    if (item.builtin && (id === 'dog' || RETIRED_DEMO_PROPS[id])) continue;
+    // The old baked buildings, street props, the street dog and the retired
+    // code-drawn props are no longer part of the built-in library; drop them
+    // from older saves so only the high-resolution houses/ and props/ pictures
+    // remain.
+    if (isRetiredDemoProp(id)) continue;
     const width = Math.round(Number(item.width));
     const height = Math.round(Number(item.height));
-    if (
-      !Number.isFinite(width) ||
-      !Number.isFinite(height) ||
-      width < 1 ||
-      height < 1 ||
-      width > PROP_MAX_SIZE ||
-      height > PROP_MAX_SIZE
-    ) {
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1) {
       continue;
     }
+    if (item.imageBacked) {
+      out.push({
+        id,
+        name: typeof item.name === 'string' ? item.name : '',
+        width,
+        height,
+        builtin: true,
+        imageBacked: true,
+        kind: item.kind === 'house' ? 'house' : 'prop'
+      });
+      continue;
+    }
+    if (width > PROP_MAX_SIZE || height > PROP_MAX_SIZE) continue;
     const pixels = decodePixels(item.pixels, width * height);
     if (!pixels) continue;
     out.push({
@@ -280,7 +298,7 @@ function prepareProps(list) {
       builtin: Boolean(item.builtin)
     });
   }
-  return out.length > 0 ? out : null;
+  return out;
 }
 
 /// Validate and apply a project document to the stores. Everything is decoded
