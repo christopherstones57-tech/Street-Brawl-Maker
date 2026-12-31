@@ -153,7 +153,17 @@ export const BOSS_SPECIAL = {
   shockwaveSpeed: 440,
   shockwaveRange: 470,
   shockwaveHalfW: 18,
-  laneTolerance: 24
+  laneTolerance: 24,
+  // When a boss is the last baddie left (no other enemies alive and nothing
+  // waiting to spawn) it gets restless: it runs about faster and fires its
+  // special moves far more often.
+  aloneSpeedMul: 1.55,
+  aloneTriggerRangeX: 640,
+  aloneFirstMin: 900,
+  aloneFirstMax: 1700,
+  aloneCooldownMin: 2300,
+  aloneCooldownMax: 3800,
+  aloneAttackCooldownMul: 0.55
 };
 
 // Combo counter: hits chained inside the window keep the counter rising, and

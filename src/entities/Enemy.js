@@ -308,6 +308,21 @@ export class Enemy extends Fighter {
     if (this.scene.onEnemyWindup) this.scene.onEnemyWindup(this);
   }
 
+  /// True while this fighter is the only baddie left on the street: no other
+  /// enemy is alive and nothing is waiting to spawn.
+  aloneInWave() {
+    const scene = this.scene;
+    if (!scene) return false;
+    if (Array.isArray(scene.enemies)) {
+      for (const other of scene.enemies) {
+        if (!other || other === this || other.isDestroyed) continue;
+        if (other.state !== 'dead') return false;
+      }
+    }
+    if (Array.isArray(scene.spawnQueue) && scene.spawnQueue.length > 0) return false;
+    return true;
+  }
+
   /// True while this boss is winding up a special move: the HUD shows its
   /// warning mark on the boss health bar for as long as this is true.
   isChargingSpecial() {
@@ -325,7 +340,10 @@ export class Enemy extends Fighter {
     this.setVelocityX(0);
     if (player) this.setFacing(player.x >= this.x ? 1 : -1);
     this.specialCooldownUntil =
-      time + Phaser.Math.Between(BOSS_SPECIAL.cooldownMin, BOSS_SPECIAL.cooldownMax);
+      time +
+      (this.aloneInWave()
+        ? Phaser.Math.Between(BOSS_SPECIAL.aloneCooldownMin, BOSS_SPECIAL.aloneCooldownMax)
+        : Phaser.Math.Between(BOSS_SPECIAL.cooldownMin, BOSS_SPECIAL.cooldownMax));
     this.playFrame(this.animSet.windup[0]);
     playSfx('bossCharge');
   }
@@ -475,8 +493,14 @@ export class Enemy extends Fighter {
       if (this.stateTime >= def.duration) {
         this.state = 'chase';
         this.stateTime = 0;
+        const cd = Phaser.Math.Between(
+          this.profile.attackCooldownMin,
+          this.profile.attackCooldownMax
+        );
+        // A boss left without any other baddies swings again sooner.
+        const aloneBoss = this.isBoss && this.aloneInWave();
         this.attackCooldownUntil =
-          time + Phaser.Math.Between(this.profile.attackCooldownMin, this.profile.attackCooldownMax);
+          time + Math.round(cd * (aloneBoss ? BOSS_SPECIAL.aloneAttackCooldownMul : 1));
       }
       this.updateShadow();
       return;
@@ -508,16 +532,30 @@ export class Enemy extends Fighter {
     }
 
     // Bosses charge up a special move every so often: a flashing wind-up,
-    // then a dash across the lane or a ground slam.
+    // then a dash across the lane or a ground slam. A boss left without any
+    // other baddies gets restless and fires its specials much more often.
+    const alone = this.isBoss && this.aloneInWave();
     if (this.isBoss) {
       if (!this.specialArmed) {
         this.specialArmed = true;
         this.specialCooldownUntil =
-          time + Phaser.Math.Between(BOSS_SPECIAL.firstMin, BOSS_SPECIAL.firstMax);
+          time +
+          (alone
+            ? Phaser.Math.Between(BOSS_SPECIAL.aloneFirstMin, BOSS_SPECIAL.aloneFirstMax)
+            : Phaser.Math.Between(BOSS_SPECIAL.firstMin, BOSS_SPECIAL.firstMax));
       } else if (
+        alone &&
+        this.specialCooldownUntil > time + BOSS_SPECIAL.aloneCooldownMax
+      ) {
+        // Left on its own: cut any long wait short so the next special comes soon.
+        this.specialCooldownUntil =
+          time + Phaser.Math.Between(BOSS_SPECIAL.aloneFirstMin, BOSS_SPECIAL.aloneFirstMax);
+      }
+      if (
         time >= this.specialCooldownUntil &&
         this.entered &&
-        Math.abs(player.x - this.x) <= BOSS_SPECIAL.triggerRangeX
+        Math.abs(player.x - this.x) <=
+          (alone ? BOSS_SPECIAL.aloneTriggerRangeX : BOSS_SPECIAL.triggerRangeX)
       ) {
         this.startBossSpecial(player, time);
         this.updateShadow();
@@ -529,6 +567,7 @@ export class Enemy extends Fighter {
     const dy = player.groundY - this.groundY;
     const dist = Math.abs(dx);
     const laneGap = Math.abs(dy);
+    const speedMul = alone ? BOSS_SPECIAL.aloneSpeedMul : 1;
     if (dist > 4) this.setFacing(dx >= 0 ? 1 : -1);
 
     // A nearby swing makes an enemy that has not just been hit step back, so
@@ -566,10 +605,10 @@ export class Enemy extends Fighter {
         // the pack does not pile onto the player on the way past.
         const standoff = this.profile.attackRangeX * 0.7;
         const targetX = player.x + wantSide * standoff;
-        vx = Math.sign(targetX - this.x) * this.profile.speed * 1.1;
+        vx = Math.sign(targetX - this.x) * this.profile.speed * 1.1 * speedMul;
         laneTargetY = this.passLaneFor(player);
       } else if (dist > 46) {
-        vx = Math.sign(dx) * this.profile.speed;
+        vx = Math.sign(dx) * this.profile.speed * speedMul;
         // Give a pack-mate standing in the way some room: hold back and slip
         // to another lane instead of bunching up behind it.
         if (this.crowdingMate(player)) {
@@ -577,7 +616,7 @@ export class Enemy extends Fighter {
           laneTargetY = this.freeLaneFor(player);
         }
       } else if (dist < 34) {
-        vx = -Math.sign(dx) * this.profile.speed * 0.6;
+        vx = -Math.sign(dx) * this.profile.speed * 0.6 * speedMul;
       }
 
       let movedY = false;
@@ -614,7 +653,7 @@ export class Enemy extends Fighter {
             : null;
           if (stillAhead) {
             movedY = this.moveLane(
-              this.avoidLaneDir * this.profile.depthSpeed * 1.3 * (delta / 1000)
+              this.avoidLaneDir * this.profile.depthSpeed * 1.3 * speedMul * (delta / 1000)
             );
             if (this.groundY <= LANE_MIN_Y + 2) this.avoidLaneDir = 1;
             else if (this.groundY >= LANE_MAX_Y - 2) this.avoidLaneDir = -1;
@@ -626,7 +665,7 @@ export class Enemy extends Fighter {
         if (Math.abs(laneDelta) > 4) {
           const stepY =
             Math.sign(laneDelta) *
-            Math.min(Math.abs(laneDelta), this.profile.depthSpeed * (delta / 1000));
+            Math.min(Math.abs(laneDelta), this.profile.depthSpeed * speedMul * (delta / 1000));
           movedY = this.moveLane(stepY) || movedY;
         }
       }
@@ -646,11 +685,44 @@ export class Enemy extends Fighter {
     }
 
     // Lined up in both directions: wait for the attack turn, then swing.
-    this.setVelocityX(0);
     if (this.state !== 'chase') {
       this.state = 'chase';
       this.stateTime = 0;
     }
+    if (alone) {
+      // The last baddie left does not stand around: the boss circles to
+      // another lane and keeps shifting in and out of swing range until it
+      // can attack again.
+      const circle = Math.sin(time / 380) >= 0 ? 1 : -1;
+      const laneTarget = Phaser.Math.Clamp(
+        player.groundY + circle * 30,
+        LANE_MIN_Y + 4,
+        LANE_MAX_Y - 4
+      );
+      const laneDelta = laneTarget - this.groundY;
+      let movedY = false;
+      if (Math.abs(laneDelta) > 3) {
+        const step =
+          Math.sign(laneDelta) *
+          Math.min(Math.abs(laneDelta), this.profile.depthSpeed * 1.2 * speedMul * (delta / 1000));
+        movedY = this.moveLane(step);
+      }
+      const want = this.profile.attackRangeX * 0.85;
+      const drift = dist < want - 6 ? -Math.sign(dx) : dist > want + 8 ? Math.sign(dx) : 0;
+      const vx = drift * this.profile.speed * 0.7 * speedMul;
+      this.setVelocityX(vx);
+      if (time >= this.attackCooldownUntil && this.canStartAttack()) {
+        this.setVelocityX(0);
+        this.startAttack(player);
+      } else if (Math.abs(vx) > 1 || movedY) {
+        this.playLoop('run', this.stateTime, 8.5);
+      } else {
+        this.playLoop('idle', this.stateTime, 2.2);
+      }
+      this.updateShadow();
+      return;
+    }
+    this.setVelocityX(0);
     if (time >= this.attackCooldownUntil && this.canStartAttack()) {
       this.startAttack(player);
     } else {
