@@ -800,6 +800,7 @@ export class BrawlScene extends Phaser.Scene {
   /// the same side one of them is sent around to flank from the other.
   rebalanceFlanks() {
     if (!this.player) return;
+    const boss = this.activeBoss();
     let total = 0;
     let left = 0;
     let right = 0;
@@ -813,6 +814,37 @@ export class BrawlScene extends Phaser.Scene {
       else if (enemy.flankSide > 0) right += 1;
     }
     if (total === 0) return;
+
+    // With a boss on the street the ordinary enemies fight smarter: they
+    // keep circling round to the side behind the player's back, changing
+    // sides every few seconds to come at the player from behind. The boss
+    // just fights from wherever it is.
+    if (boss) {
+      boss.flankSide = boss.x >= this.player.x ? 1 : -1;
+      const behind = this.player.facing >= 0 ? -1 : 1;
+      const now = this.time.now;
+      for (const enemy of this.enemies) {
+        if (!enemy || enemy.isDestroyed || enemy.isBoss || enemy.state === 'dead') continue;
+        if (
+          enemy.state === 'hurt' ||
+          enemy.state === 'down' ||
+          enemy.state === 'grabbed' ||
+          enemy.state === 'thrown' ||
+          enemy.state === 'attack'
+        ) {
+          continue;
+        }
+        if (!enemy.flankSmartAt) {
+          enemy.flankSmartAt = now + Phaser.Math.Between(1000, 2000);
+          continue;
+        }
+        if (now < enemy.flankSmartAt) continue;
+        enemy.flankSmartAt = now + Phaser.Math.Between(2200, 3600);
+        if (enemy.flankSide !== behind) enemy.flankSide = behind;
+      }
+      return;
+    }
+
     if (total === 1) {
       if (last) last.flankSide = last.x >= this.player.x ? 1 : -1;
       return;
