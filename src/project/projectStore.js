@@ -9,11 +9,14 @@ import {
   SHEET_W,
   SHEET_H,
   PALETTE_SIZE,
+  FRAME_COUNT,
   migrateLegacySheet
 } from '../characters/characterStore.js';
 import { isBuiltinCharacterId } from '../characters/roster.js';
 import { propStore, PROP_MAX_SIZE } from '../props/propStore.js';
 import { buildBuiltinProps } from '../props/imageProps.js';
+import { buildCharacterData, buildPropData, cellRect } from '../props/imageImport.js';
+import { buildStripCharacter } from '../art/spriteSheets.js';
 import { isRetiredDemoProp } from '../art/demoArt.js';
 import { stageStore, isLegacyDemoStage, isDemoDefaultStage } from '../stage/stageStore.js';
 import {
@@ -799,7 +802,13 @@ export async function importProjectFile(file) {
 // A DLC pack is a small JSON file of extra graphics: character sheets and
 // props in the same encoded form as a project file. A shared project file
 // works too — its characters and props are added as new custom entries and
-// nothing already in the current project is replaced.
+// nothing already in the current project is replaced. A DLC can also be a
+// PNG picture or a whole folder of them: a sixteen-pose horizontal strip or
+// a 256x512 character sheet becomes a new custom character, any other
+// picture becomes a new custom prop, and a manifest.json naming its pictures
+// gives them those names.
+
+const DLC_PNG_SOURCE_MAX = 1024;
 
 function decodeDlcCharacters(list) {
   if (!Array.isArray(list)) return [];
@@ -843,10 +852,9 @@ function decodeDlcProps(list) {
   return out;
 }
 
-/// Merge a DLC pack (or a shared project file) into the current project: its
-/// characters and props are added as new custom entries. Returns
-/// { ok: true, characters, props } or { ok: false, error }.
-export function applyDlc(data) {
+/// Add a decoded DLC pack (or shared project) to the live stores without
+/// saving. Returns { ok: true, characters, props } or { ok: false, error }.
+function mergeDlc(data) {
   if (!data || typeof data !== 'object') {
     return { ok: false, error: 'That file is not a Street Brawl Maker DLC pack.' };
   }
@@ -871,15 +879,297 @@ export function applyDlc(data) {
   }
   for (const char of characters) characterStore.addCustom(char);
   for (const prop of props) propStore.addCustom(prop);
-  saveProject();
   return { ok: true, characters: characters.length, props: props.length };
 }
 
-/// Read and apply a DLC pack JSON file chosen by the user.
-export async function importDlcFile(file) {
-  const read = await readJsonFile(file);
-  if (!read.ok) return read;
-  return applyDlc(read.data);
+/// Merge a DLC pack (or a shared project file) into the current project and
+/// save it. Returns { ok: true, characters, props } or { ok: false, error }.
+export function applyDlc(data) {
+  const result = mergeDlc(data);
+  if (result.ok) saveProject();
+  return result;
+}
+
+/// A readable name for a picture that did not come with one: the file name
+/// without its extension, frame-count suffix or separators.
+function dlcNameFromFile(fileName) {
+  const base = String(fileName || '')
+    .replace(/\.[a-z0-9]+$/i, '')
+    .replace(/horizontal[\s_-]*16[\s_-]*frames?/gi, '')
+    .replace(/16[\s_-]*frames?/gi, '')
+    .replace(/\bcorrected\b/gi, '')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return (base || 'DLC').toUpperCase().slice(0, 28);
+}
+
+function loadImageFile(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read that file.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error('Could not read that picture.'));
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+/// Draw an image into a canvas no larger than maxSize on its longest side, so
+/// huge pictures stay quick to inspect and import.
+function scaledImageCanvas(img, maxSize) {
+  const iw = Math.max(1, img.naturalWidth || img.width);
+  const ih = Math.max(1, img.naturalHeight || img.height);
+  const scale = Math.min(1, maxSize / Math.max(iw, ih));
+  const w = Math.max(1, Math.round(iw * scale));
+  const h = Math.max(1, Math.round(ih * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  ctx.imageSmoothingEnabled = scale < 1;
+  ctx.drawImage(img, 0, 0, w, h);
+  return canvas;
+}
+
+/// True when a region of the canvas holds drawn artwork rather than an empty
+/// or plain white backdrop.
+function regionHasArt(ctx, x0, y0, x1, y1) {
+  const w = x1 - x0;
+  const h = y1 - y0;
+  if (w < 1 || h < 1) return false;
+  let data;
+  try {
+    data = ctx.getImageData(x0, y0, w, h).data;
+  } catch {
+    return true;
+  }
+  let count = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    const a = data[i + 3];
+    if (a < 16) continue;
+    const r = data[i];
+    const g = data[i + 1];
+    const b = data[i + 2];
+    const min = Math.min(r, g, b);
+    const max = Math.max(r, g, b);
+    if (min >= 198 && max - min <= 34) continue;
+    count++;
+    if (count >= 16) return true;
+  }
+  return false;
+}
+
+/// Work out what kind of DLC a PNG picture is: a horizontal sixteen-pose
+/// strip (the format in characters/), a 256x512 4x4 character sheet, or a
+/// prop picture.
+function detectPngLayout(canvas) {
+  const w = canvas.width;
+  const h = canvas.height;
+  if (!w || !h) return 'prop';
+  const ctx = canvas.getContext('2d');
+  const fw = Math.floor(w / 16);
+  if (fw >= 24 && fw * 1.6 >= h) {
+    let frames = 0;
+    for (let i = 0; i < FRAME_COUNT; i++) {
+      if (regionHasArt(ctx, i * fw, 0, (i + 1) * fw, h)) frames++;
+    }
+    if (frames >= 8) return 'strip';
+  }
+  if (w === SHEET_W && h === SHEET_H) return 'grid';
+  return 'prop';
+}
+
+/// Turn one PNG picture into DLC content: a character sheet joins the roster
+/// as a new custom character, any other picture joins the prop library as a
+/// new custom prop. Returns { ok: true, characters, props } or { ok: false }.
+async function applyPngDlc(file, name) {
+  let img;
+  try {
+    img = await loadImageFile(file);
+  } catch (e) {
+    return { ok: false, error: (e && e.message) || 'Could not read that picture.' };
+  }
+  const cleanName = name || dlcNameFromFile(file && file.name);
+  const preview = scaledImageCanvas(img, DLC_PNG_SOURCE_MAX);
+  const layout = detectPngLayout(preview);
+  if (layout === 'strip') {
+    let sheet;
+    try {
+      sheet = buildStripCharacter(img);
+    } catch {
+      return { ok: false, error: 'Could not read that sprite sheet.' };
+    }
+    characterStore.addCustom({
+      name: cleanName,
+      pixels: sheet.pixels,
+      palette: sheet.palette,
+      frameCount: FRAME_COUNT
+    });
+    return { ok: true, characters: 1, props: 0 };
+  }
+  if (layout === 'grid') {
+    const regions = [];
+    for (let i = 0; i < FRAME_COUNT; i++) {
+      regions.push(cellRect(i, 4, 4, preview.width, preview.height));
+    }
+    const sheet = buildCharacterData(preview, regions);
+    characterStore.addCustom({
+      name: cleanName,
+      pixels: sheet.pixels,
+      palette: sheet.palette,
+      frameCount: FRAME_COUNT
+    });
+    return { ok: true, characters: 1, props: 0 };
+  }
+  const data = buildPropData(preview, {
+    x: 0,
+    y: 0,
+    w: preview.width,
+    h: preview.height
+  });
+  propStore.addCustom({
+    name: cleanName,
+    width: data.width,
+    height: data.height,
+    pixels: data.pixels,
+    palette: data.palette
+  });
+  return { ok: true, characters: 0, props: 1 };
+}
+
+function dlcPathOf(file) {
+  return String((file && (file.webkitRelativePath || file.name)) || '');
+}
+
+function isIgnoredDlcPath(rel) {
+  const lower = String(rel || '').toLowerCase();
+  if (!lower) return true;
+  if (/(^|\/)\./.test(lower)) return true;
+  return lower.startsWith('__macosx/') || lower.includes('/__macosx/');
+}
+
+function collectManifestNames(list, map) {
+  if (!Array.isArray(list)) return;
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const file = typeof item.file === 'string' ? item.file : '';
+    const name = typeof item.name === 'string' ? item.name.trim() : '';
+    if (!file || !name) continue;
+    const base = file.toLowerCase().split('/').pop();
+    map.set(base, name.toUpperCase().slice(0, 28));
+  }
+}
+
+/// Import DLC from one or more chosen files or from a whole folder: JSON
+/// packs and shared project files add their characters and props, and PNG
+/// pictures become new characters (sprite sheets) or props (pictures). A
+/// manifest.json listing picture names is used to name those pictures.
+/// onProgress(done, total) is called as each file is handled.
+export async function importDlcFiles(files, onProgress) {
+  let list = [];
+  const isList =
+    files &&
+    typeof files !== 'string' &&
+    typeof files.length === 'number' &&
+    typeof files.name !== 'string';
+  if (isList) list = Array.from(files).filter(Boolean);
+  else if (files) list = [files];
+  if (list.length === 0) return { ok: false, error: 'No files chosen.' };
+  const single = list.length === 1;
+  list = list
+    .slice()
+    .sort((a, b) => dlcPathOf(a).localeCompare(dlcPathOf(b)));
+
+  const isJsonFile = (file) => {
+    const lower = dlcPathOf(file).toLowerCase();
+    return file.type === 'application/json' || lower.endsWith('.json');
+  };
+  const isPngFile = (file) => {
+    const lower = dlcPathOf(file).toLowerCase();
+    return file.type === 'image/png' || lower.endsWith('.png');
+  };
+  const total = list.filter(
+    (file) => !isIgnoredDlcPath(dlcPathOf(file)) && (isJsonFile(file) || isPngFile(file))
+  ).length;
+  let handled = 0;
+  const progress = () => {
+    handled++;
+    if (typeof onProgress === 'function') onProgress(handled, total);
+  };
+
+  let firstError = null;
+  const names = new Map();
+  const jsonFiles = [];
+  for (const file of list) {
+    const rel = dlcPathOf(file);
+    if (isIgnoredDlcPath(rel)) continue;
+    if (isJsonFile(file)) {
+      const read = await readJsonFile(file);
+      if (!read.ok) {
+        if (!firstError) firstError = read.error;
+      } else {
+        jsonFiles.push(read.data);
+        if (Array.isArray(read.data)) {
+          collectManifestNames(read.data, names);
+        } else if (read.data && Array.isArray(read.data.items)) {
+          collectManifestNames(read.data.items, names);
+        }
+      }
+      progress();
+    }
+  }
+
+  let characters = 0;
+  let props = 0;
+  let imported = 0;
+  for (const data of jsonFiles) {
+    // Manifest files name the pictures beside them; they are not DLC packs.
+    if (Array.isArray(data) || (data && !data.format && Array.isArray(data.items))) continue;
+    const result = mergeDlc(data);
+    if (result.ok) {
+      characters += result.characters;
+      props += result.props;
+      imported += 1;
+    } else if (!firstError) {
+      firstError = result.error;
+    }
+  }
+
+  for (const file of list) {
+    const rel = dlcPathOf(file);
+    if (isIgnoredDlcPath(rel)) continue;
+    if (!isPngFile(file)) continue;
+    const base = String(file.name || '').toLowerCase();
+    const name = names.get(base) || dlcNameFromFile(file.name);
+    const result = await applyPngDlc(file, name);
+    if (result.ok) {
+      characters += result.characters;
+      props += result.props;
+      imported += 1;
+    } else if (!firstError) {
+      firstError = result.error;
+    }
+    progress();
+  }
+
+  if (imported === 0) {
+    if (single) {
+      return {
+        ok: false,
+        error: firstError || 'That file is not a Street Brawl Maker DLC pack or PNG picture.'
+      };
+    }
+    return {
+      ok: false,
+      error: firstError || 'No DLC packs or PNG pictures found in that folder.'
+    };
+  }
+  saveProject();
+  return { ok: true, characters, props };
 }
 
 /// Small snapshot of what the project currently holds, for the project screen.

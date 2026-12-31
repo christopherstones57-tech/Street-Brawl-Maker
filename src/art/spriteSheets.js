@@ -212,12 +212,19 @@ function composeSheet({ frames, bounds, shared }) {
   return sheet;
 }
 
+/// Build one character's indexed sheet from an already loaded horizontal
+/// sixteen-pose strip, using the same backdrop removal, fitting and
+/// quantising as the built-in sheets. Returns { pixels, palette }.
+export function buildStripCharacter(img) {
+  const cut = cutFrames(img);
+  const sheet = composeSheet(cut);
+  return canvasToIndexed(sheet);
+}
+
 /// Build one character's indexed sheet (pixels + 256-colour palette) from its
 /// PNG sprite sheet in characters/. Rejects when the image cannot be loaded or
 /// does not look like a sixteen-frame strip.
 export async function buildSheetCharacter(file) {
   const img = await loadImage(`${SHEET_DIR}${file}`);
-  const cut = cutFrames(img);
-  const sheet = composeSheet(cut);
-  return canvasToIndexed(sheet);
+  return buildStripCharacter(img);
 }

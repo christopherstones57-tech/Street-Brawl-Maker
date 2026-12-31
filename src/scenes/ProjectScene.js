@@ -6,7 +6,7 @@ import {
   saveProject,
   exportProjectFile,
   importProjectFile,
-  importDlcFile,
+  importDlcFiles,
   projectSummary,
   getDifficulty,
   setDifficulty,
@@ -55,6 +55,7 @@ export class ProjectScene extends Phaser.Scene {
     this.destroyed = false;
     this.importing = false;
     this.importInput = null;
+    this.dlcChoiceOpen = false;
     this.root = null;
     this.statusText = null;
     this.status = {
@@ -96,6 +97,11 @@ export class ProjectScene extends Phaser.Scene {
 
   onEscape() {
     if (this.importing) return;
+    if (this.dlcChoiceOpen) {
+      this.dlcChoiceOpen = false;
+      this.buildUI();
+      return;
+    }
     this.goBack();
   }
 
@@ -421,6 +427,7 @@ export class ProjectScene extends Phaser.Scene {
       wordWrap: { width: Math.max(160, panelW) }
     }).setOrigin(0.5);
     this.refreshStatus();
+    if (this.dlcChoiceOpen) this.buildDlcChoice();
   }
 
   chooseDifficulty(id) {
@@ -496,17 +503,113 @@ export class ProjectScene extends Phaser.Scene {
     input.click();
   }
 
-  /// Import a DLC pack of extra graphics: characters and props from a pack
-  /// file (or a shared project file) are added to this project as new custom
-  /// entries, leaving everything already here in place.
+  /// Open the IMPORT DLC chooser: a DLC pack file, PNG art, or a whole DLC
+  /// folder of characters, props and packs.
   onImportDlc() {
     if (this.leaving || this.importing) return;
+    haptic('tick');
+    this.dlcChoiceOpen = true;
+    this.buildUI();
+  }
+
+  closeDlcChoice() {
+    if (!this.dlcChoiceOpen) return;
+    haptic('tick');
+    this.dlcChoiceOpen = false;
+    this.buildUI();
+  }
+
+  /// The chooser panel shown on top of the project screen while picking how
+  /// to import DLC.
+  buildDlcChoice() {
+    const w = this.scale.width;
+    const h = this.scale.height;
+    const dim = this.add.rectangle(w / 2, h / 2, w, h, 0x050912, 0.84);
+    dim.setInteractive(
+      new Phaser.Geom.Rectangle(0, 0, w, h),
+      Phaser.Geom.Rectangle.Contains
+    );
+    dim.on('pointerdown', () => {});
+    this.root.add(dim);
+
+    const panelW = Math.min(w - 24, 400);
+    const panelH = Math.min(h - 24, 270);
+    const px = Math.round((w - panelW) / 2);
+    const py = Math.round((h - panelH) / 2);
+    const panel = this.add
+      .rectangle(px + panelW / 2, py + panelH / 2, panelW, panelH, COL.panel, 1)
+      .setStrokeStyle(2, COL.gold, 1);
+    this.root.add(panel);
+
+    this.makeText(w / 2, py + 26, 'IMPORT DLC', {
+      fontStyle: 'bold',
+      fontSize: '15px',
+      color: '#fde68a'
+    }).setOrigin(0.5);
+
+    this.makeText(
+      w / 2,
+      py + 68,
+      'Pick DLC files (JSON packs or PNG art) or a whole DLC folder of characters, props and packs.',
+      {
+        fontSize: '10px',
+        color: '#94a3b8',
+        align: 'center',
+        wordWrap: { width: panelW - 28 },
+        lineSpacing: 2
+      }
+    ).setOrigin(0.5);
+
+    const btnX = px + 16;
+    const btnW = panelW - 32;
+    const btnH = 40;
+    let y = py + 112;
+    this.addButton(
+      btnX,
+      y,
+      btnW,
+      btnH,
+      'IMPORT DLC FILE',
+      () => this.openDlcPicker(false),
+      11,
+      { fill: COL.blue, stroke: COL.blueStroke, text: '#bae6fd' }
+    );
+    y += btnH + 8;
+    this.addButton(
+      btnX,
+      y,
+      btnW,
+      btnH,
+      'IMPORT DLC FOLDER',
+      () => this.openDlcPicker(true),
+      11,
+      { fill: COL.green, stroke: COL.greenStroke, text: '#dcfce7' }
+    );
+    y += btnH + 8;
+    this.addButton(btnX, y, btnW, 34, 'CANCEL', () => this.closeDlcChoice(), 10, {
+      stroke: COL.border,
+      text: '#cbd5e1'
+    });
+  }
+
+  /// Open the system picker for DLC files (JSON packs and PNG pictures) or a
+  /// whole DLC folder.
+  openDlcPicker(folder) {
+    if (this.leaving || this.importing) return;
+    this.dlcChoiceOpen = false;
+    this.buildUI();
     if (this.importInput && this.importInput.parentNode) {
       this.importInput.parentNode.removeChild(this.importInput);
     }
     const input = document.createElement('input');
     input.type = 'file';
-    input.accept = '.json,application/json';
+    input.multiple = true;
+    if (folder) {
+      input.webkitdirectory = true;
+      input.directory = true;
+    } else {
+      input.accept = '.json,application/json,image/png,.png';
+    }
     input.style.position = 'fixed';
     input.style.left = '-9999px';
     input.style.top = '0';
@@ -519,29 +622,39 @@ export class ProjectScene extends Phaser.Scene {
     };
 
     input.addEventListener('change', async () => {
-      const file = input.files && input.files[0];
+      const files = input.files ? Array.from(input.files) : [];
       cleanupInput();
-      if (!file || this.destroyed || this.leaving) return;
-      this.importing = true;
-      this.setStatus('Importing DLC...', 'muted');
-      const result = await importDlcFile(file);
-      if (this.destroyed || this.leaving) return;
-      this.importing = false;
-      if (!result.ok) {
-        haptic('tick');
-        this.setStatus(result.error || 'Could not import that DLC pack.', 'bad');
-        return;
-      }
-      haptic('impact');
-      playSfx('special');
-      const parts = [];
-      if (result.characters > 0) {
-        parts.push(`${result.characters} character${result.characters === 1 ? '' : 's'}`);
-      }
-      if (result.props > 0) parts.push(`${result.props} prop${result.props === 1 ? '' : 's'}`);
-      this.setStatus(`DLC imported: ${parts.join(' and ')} added.`, 'ok');
-      this.buildUI();
+      if (files.length === 0 || this.destroyed || this.leaving) return;
+      await this.runDlcImport(files);
     });
     input.click();
+  }
+
+  /// Import the chosen DLC files: characters and props are added as new
+  /// custom entries, leaving everything already here in place.
+  async runDlcImport(files) {
+    if (this.importing) return;
+    this.importing = true;
+    this.setStatus('Importing DLC...', 'muted');
+    const result = await importDlcFiles(files, (done, total) => {
+      if (this.destroyed || this.leaving) return;
+      if (total > 1) this.setStatus(`Importing DLC... ${done}/${total}`, 'muted');
+    });
+    if (this.destroyed || this.leaving) return;
+    this.importing = false;
+    if (!result.ok) {
+      haptic('tick');
+      this.setStatus(result.error || 'Could not import that DLC.', 'bad');
+      return;
+    }
+    haptic('impact');
+    playSfx('special');
+    const parts = [];
+    if (result.characters > 0) {
+      parts.push(`${result.characters} character${result.characters === 1 ? '' : 's'}`);
+    }
+    if (result.props > 0) parts.push(`${result.props} prop${result.props === 1 ? '' : 's'}`);
+    this.setStatus(`DLC imported: ${parts.join(' and ')} added.`, 'ok');
+    this.buildUI();
   }
 }
