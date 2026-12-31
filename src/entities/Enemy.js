@@ -29,7 +29,25 @@ const PLAYER_ATTACK_STATES = new Set([
 
 export class Enemy extends Fighter {
   constructor(scene, x, y, charId = 'enemy') {
-    const profile = enemyProfile(charId);
+    const baseProfile = enemyProfile(charId);
+    // Difficulty: enemies are tougher on the harder choices — more health,
+    // heavier hits, faster feet and quicker swings.
+    const diff = (scene && scene.difficulty) || {
+      healthMul: 1,
+      damageMul: 1,
+      speedMul: 1,
+      cooldownMul: 1
+    };
+    const profile = {
+      ...baseProfile,
+      speed: baseProfile.speed * diff.speedMul,
+      depthSpeed: baseProfile.depthSpeed * diff.speedMul,
+      retreatSpeed: baseProfile.retreatSpeed * diff.speedMul,
+      retreatDepthSpeed: baseProfile.retreatDepthSpeed * diff.speedMul,
+      damageMul: baseProfile.damageMul * diff.damageMul,
+      attackCooldownMin: baseProfile.attackCooldownMin * diff.cooldownMul,
+      attackCooldownMax: baseProfile.attackCooldownMax * diff.cooldownMul
+    };
     super(
       scene,
       x,
@@ -43,7 +61,7 @@ export class Enemy extends Fighter {
 
     this.profile = profile;
     this.isBoss = Boolean(profile.boss);
-    this.maxHealth = profile.maxHealth;
+    this.maxHealth = Math.max(1, Math.round(profile.maxHealth * diff.healthMul));
     this.health = this.maxHealth;
     this.hurtTime = 260;
     this.attackCooldownUntil = 0;
@@ -139,10 +157,18 @@ export class Enemy extends Fighter {
 
   updateThrown(delta) {
     const t = Math.min(1, this.stateTime / THROW.flightMs);
+    let minX = 56;
+    let maxX = STAGE_WIDTH - 56;
+    const cam = this.scene && this.scene.cameras && this.scene.cameras.main;
+    if (cam && cam.worldView) {
+      minX = Math.max(minX, cam.worldView.left + 30);
+      maxX = Math.min(maxX, cam.worldView.right - 30);
+    }
+    if (maxX < minX) maxX = minX;
     this.x = Phaser.Math.Clamp(
       this.x + this.throwDir * THROW.speed * (delta / 1000),
-      56,
-      STAGE_WIDTH - 56
+      minX,
+      maxX
     );
     const arc = Math.sin(t * Math.PI);
     this.y = this.groundY - arc * 36 * (this.depthScale || 1);

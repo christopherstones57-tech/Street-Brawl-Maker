@@ -167,13 +167,47 @@ export const BOSS_SPECIAL = {
 };
 
 // Combo counter: hits chained inside the window keep the counter rising, and
-// chains of three or more earn a small extra score bonus per hit.
+// chains of three or more earn a small extra score bonus per hit. A long
+// chain also strengthens each blow, but never past twice a single hit's power.
 export const COMBO = {
   windowMs: 1500,
   minBonusCombo: 3,
   bonusStep: 5,
-  bonusMax: 30
+  bonusMax: 30,
+  powerStep: 0.1,
+  maxPowerMul: 2
 };
+
+// Difficulty: the enemies get tougher on the harder choices — more health,
+// heavier hits, faster feet and quicker swings.
+export const DIFFICULTY_ORDER = ['easy', 'medium', 'hard'];
+export const DIFFICULTIES = {
+  easy: {
+    name: 'EASY',
+    healthMul: 0.8,
+    damageMul: 0.75,
+    speedMul: 0.92,
+    cooldownMul: 1.2
+  },
+  medium: {
+    name: 'MEDIUM',
+    healthMul: 1,
+    damageMul: 1,
+    speedMul: 1,
+    cooldownMul: 1
+  },
+  hard: {
+    name: "DAMN I'M GOOD",
+    healthMul: 1.35,
+    damageMul: 1.3,
+    speedMul: 1.12,
+    cooldownMul: 0.78
+  }
+};
+
+export function difficultyDef(id) {
+  return DIFFICULTIES[id] || DIFFICULTIES.medium;
+}
 
 // Throw move: punching an adjacent enemy grabs it, punching again throws it
 // forward as a flying body that knocks down and hurts enemies in its path.

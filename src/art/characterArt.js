@@ -1894,7 +1894,7 @@ async function buildAllBuiltinCharactersFromSheets() {
 
 // The default cast is saved on the device and remembered for later launches:
 // it is rebuilt only when this version changes with the art.
-const DEFAULTS_VERSION = 4;
+const DEFAULTS_VERSION = 5;
 const DEFAULTS_STORAGE_KEY = 'street-brawl-maker.defaults.v1';
 
 function saveDefaultCast(cast) {

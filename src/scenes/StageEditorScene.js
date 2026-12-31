@@ -30,6 +30,8 @@ import {
   defaultDepthForProp
 } from '../stage/stageStore.js';
 import { WEATHER_ORDER, weatherDef, drawWeather } from '../stage/weatherFx.js';
+import { getLayerImage, importLayerImageFile } from '../stage/layerImages.js';
+import { buildPropData } from '../props/imageImport.js';
 import { saveProject } from '../project/projectStore.js';
 import { playSfx } from '../audio/sfx.js';
 import { haptic } from '../haptics.js';
@@ -161,6 +163,10 @@ export class StageEditorScene extends Phaser.Scene {
 
   cleanup() {
     this.destroyed = true;
+    if (this.importInput && this.importInput.parentNode) {
+      this.importInput.parentNode.removeChild(this.importInput);
+    }
+    this.importInput = null;
     this.input.off('pointerdown', this.onScenePointerDown, this);
     this.input.off('pointermove', this.onScenePointerMove, this);
     this.input.off('pointerup', this.onScenePointerUp, this);
@@ -768,16 +774,28 @@ export class StageEditorScene extends Phaser.Scene {
         { fontStyle: 'bold', fontSize: '8px', color: '#94a3b8' },
         this.panelContent
       ).setOrigin(0, 0);
+      const halfW = Math.floor((cw - 4) / 2);
       this.addButton(
         cx,
         ctrlY + 14,
-        cw,
+        halfW,
         bh,
-        placing ? 'TAP THE STAGE TO PLACE...' : 'PLACE PROP',
+        placing ? 'TAP THE STAGE...' : 'PLACE PROP',
         () => this.togglePlaceProp(),
         10,
         this.panelContent,
         placing ? { active: true, fill: 0x3b2606 } : { fill: COL.green, stroke: COL.greenStroke, text: '#dcfce7' }
+      );
+      this.addButton(
+        cx + halfW + 4,
+        ctrlY + 14,
+        cw - halfW - 4,
+        bh,
+        'IMPORT PNG',
+        () => this.importPropPng(),
+        10,
+        this.panelContent,
+        { fill: 0x14324e, stroke: COL.orange, text: '#fdba74' }
       );
       this.makeText(
         cx,
@@ -787,6 +805,67 @@ export class StageEditorScene extends Phaser.Scene {
         this.panelContent
       ).setOrigin(0, 0);
     }
+  }
+
+  /// Import a PNG as a new prop in the library, ready to place on the stage:
+  /// houses, shops, cars, street furniture — anything the stage needs.
+  importPropPng() {
+    if (this.importInput && this.importInput.parentNode) {
+      this.importInput.parentNode.removeChild(this.importInput);
+    }
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'image/png,image/*,.png';
+    input.style.position = 'fixed';
+    input.style.left = '-9999px';
+    input.style.top = '0';
+    document.body.appendChild(input);
+    this.importInput = input;
+    const cleanup = () => {
+      if (input.parentNode) input.parentNode.removeChild(input);
+      if (this.importInput === input) this.importInput = null;
+    };
+    input.addEventListener('change', () => {
+      const file = input.files && input.files[0];
+      cleanup();
+      if (!file || this.destroyed || this.leaving) return;
+      const reader = new FileReader();
+      reader.onerror = () => haptic('tick');
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => haptic('tick');
+        img.onload = () => {
+          if (this.destroyed || this.leaving) return;
+          const iw = img.naturalWidth || img.width;
+          const ih = img.naturalHeight || img.height;
+          if (!iw || !ih) return;
+          const maxSrc = 1024;
+          const scale = Math.min(1, maxSrc / Math.max(iw, ih));
+          const w = Math.max(1, Math.round(iw * scale));
+          const h = Math.max(1, Math.round(ih * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          ctx.imageSmoothingEnabled = false;
+          ctx.drawImage(img, 0, 0, w, h);
+          const data = buildPropData(canvas, { x: 0, y: 0, w, h });
+          const prop = propStore.addCustom(data);
+          this.selectedPropId = prop.id;
+          this.selection = null;
+          this.tool = 'move';
+          this.libraryPage = 999;
+          this.propCache.clear();
+          haptic('impact');
+          playSfx('click');
+          this.rebuildPanel();
+          this.markDirty();
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+    input.click();
   }
 
   chooseLibraryProp(id) {
@@ -899,7 +978,7 @@ export class StageEditorScene extends Phaser.Scene {
     }
 
     const addRowH = 30;
-    const controlsH = 50;
+    const controlsH = 82;
     const listH = Math.max(40, ch - addRowH - 6 - controlsH - 4);
     const rowH = 24;
     let rows = Math.max(2, Math.floor(listH / rowH));
@@ -938,7 +1017,7 @@ export class StageEditorScene extends Phaser.Scene {
         y,
         cw,
         rowH - 3,
-        `${def.name}   P ${layer.parallax.toFixed(2)}   D ${Math.round(layer.depth)}`,
+        `${def.name}   P ${layer.parallax.toFixed(2)}   D ${Math.round(layer.depth)}${layer.image ? '   IMG' : ''}`,
         () => this.selectLayer(layer.id),
         9,
         this.panelContent,
@@ -953,20 +1032,20 @@ export class StageEditorScene extends Phaser.Scene {
     this.addButton(cx + aw + 4, addY, aw, addRowH - 2, '+ CLOUDS', () => this.addLayer('clouds'), 9, this.panelContent);
     this.addButton(cx + (aw + 4) * 2, addY, aw, addRowH - 2, '+ SKYLINE', () => this.addLayer('skyline'), 9, this.panelContent);
 
-    const ctrlY = cy + ch - controlsH + 6;
+    const ctrlY = cy + ch - controlsH + 4;
     const layer = stage.layers.find((l) => l.id === this.selectedLayerId);
     if (layer) {
       const def = LAYER_DEFS[layer.kind] || { name: layer.kind.toUpperCase() };
       this.makeText(
         cx,
         ctrlY,
-        `${def.name}  PARALLAX ${layer.parallax.toFixed(2)}  DEPTH ${Math.round(layer.depth)}`,
+        `${def.name}  PARALLAX ${layer.parallax.toFixed(2)}  DEPTH ${Math.round(layer.depth)}${layer.image ? '  IMG' : ''}`,
         { fontStyle: 'bold', fontSize: '9px', color: '#e5e7eb' },
         this.panelContent
       ).setOrigin(0, 0);
       const bw = Math.floor((cw - 16) / 5);
-      const by = ctrlY + 18;
-      const bh = 26;
+      const by = ctrlY + 14;
+      const bh = 24;
       this.addButton(cx, by, bw, bh, 'P -', () => this.adjustLayerParallax(-0.05), 9, this.panelContent);
       this.addButton(cx + (bw + 4), by, bw, bh, 'P +', () => this.adjustLayerParallax(0.05), 9, this.panelContent);
       this.addButton(cx + (bw + 4) * 2, by, bw, bh, 'D -', () => this.adjustLayerDepth(-5), 9, this.panelContent);
@@ -974,11 +1053,89 @@ export class StageEditorScene extends Phaser.Scene {
       this.addButton(cx + (bw + 4) * 4, by, bw, bh, 'DEL', () => this.deleteSelectedLayer(), 9, this.panelContent, {
         fill: 0x2b1418, stroke: 0xfb7185, text: '#fecdd3'
       });
+      const by2 = by + bh + 4;
+      const iw = Math.floor((cw - 4) * 0.62);
+      this.addButton(
+        cx,
+        by2,
+        iw,
+        bh,
+        layer.image ? 'CHANGE PNG' : 'IMPORT PNG',
+        () => this.importLayerPng(),
+        9,
+        this.panelContent,
+        { fill: 0x14324e, stroke: COL.orange, text: '#fdba74' }
+      );
+      this.addButton(
+        cx + iw + 4,
+        by2,
+        cw - iw - 4,
+        bh,
+        'CLEAR IMG',
+        () => this.clearLayerImage(),
+        9,
+        this.panelContent,
+        layer.image ? null : { text: '#64748b' }
+      );
     } else {
       this.makeText(cx, ctrlY, 'ADD A BACKGROUND LAYER ABOVE', {
         fontStyle: 'bold', fontSize: '9px', color: '#94a3b8'
       }, this.panelContent);
     }
+  }
+
+  /// Import a PNG as the selected layer's picture: houses, clouds, sky,
+  /// skyline — anything painted behind the street.
+  importLayerPng() {
+    const layerId = this.selectedLayerId;
+    if (!layerId) return;
+    if (this.importInput && this.importInput.parentNode) {
+      this.importInput.parentNode.removeChild(this.importInput);
+    }
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'image/png,image/*,.png';
+    input.style.position = 'fixed';
+    input.style.left = '-9999px';
+    input.style.top = '0';
+    document.body.appendChild(input);
+    this.importInput = input;
+    const cleanup = () => {
+      if (input.parentNode) input.parentNode.removeChild(input);
+      if (this.importInput === input) this.importInput = null;
+    };
+    input.addEventListener('change', async () => {
+      const file = input.files && input.files[0];
+      cleanup();
+      if (!file || this.destroyed || this.leaving) return;
+      const result = await importLayerImageFile(file);
+      if (this.destroyed || this.leaving) return;
+      if (!result.ok) {
+        haptic('tick');
+        return;
+      }
+      const target = stageStore.stage.layers.find((l) => l.id === layerId);
+      if (!target) return;
+      this.pushUndo();
+      target.image = result.dataUrl;
+      haptic('impact');
+      playSfx('click');
+      this.rebuildPanel();
+      this.viewDirty = true;
+      this.markDirty();
+    });
+    input.click();
+  }
+
+  clearLayerImage() {
+    const layer = stageStore.stage.layers.find((l) => l.id === this.selectedLayerId);
+    if (!layer || !layer.image) return;
+    this.pushUndo();
+    layer.image = null;
+    haptic('tick');
+    this.rebuildPanel();
+    this.viewDirty = true;
+    this.markDirty();
   }
 
   changeLayerPage(delta) {
@@ -1557,15 +1714,24 @@ export class StageEditorScene extends Phaser.Scene {
         }
       } else if (d.type === 'layer') {
         const layer = d.item;
+        const picture = layer.image
+          ? getLayerImage(layer.image, () => {
+              this.viewDirty = true;
+            })
+          : null;
         if (layer.kind === 'sky') {
-          const g = ctx.createLinearGradient(0, 0, 0, H);
-          g.addColorStop(0, '#14548f');
-          g.addColorStop(0.55, '#3f9ad6');
-          g.addColorStop(1, '#a7e2ff');
-          ctx.fillStyle = g;
-          ctx.fillRect(0, 0, W, H);
+          if (picture) {
+            ctx.drawImage(picture, 0, 0, W, H);
+          } else {
+            const g = ctx.createLinearGradient(0, 0, 0, H);
+            g.addColorStop(0, '#14548f');
+            g.addColorStop(0.55, '#3f9ad6');
+            g.addColorStop(1, '#a7e2ff');
+            ctx.fillStyle = g;
+            ctx.fillRect(0, 0, W, H);
+          }
         } else {
-          const src = this.layerCanvases[layer.kind];
+          const src = picture || this.layerCanvases[layer.kind];
           if (!src) continue;
           const sc = layer.scale || 1;
           const pw = src.width * sc * zoom;

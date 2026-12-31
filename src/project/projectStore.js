@@ -21,16 +21,18 @@ import {
   applyMusicSettings
 } from '../audio/music.js';
 import { getSfxVolume, setSfxVolume } from '../audio/sfx.js';
+import { DIFFICULTY_ORDER } from '../combat.js';
 
 export const PROJECT_STORAGE_KEY = 'street-brawl-maker.project.v1';
 export const SLOTS_STORAGE_KEY = 'street-brawl-maker.slots.v1';
 export const MAX_PROJECT_SLOTS = 6;
 const SLOT_KEY_PREFIX = 'street-brawl-maker.slot.';
 export const PROJECT_FORMAT = 'street-brawl-maker-project';
-export const PROJECT_FILE_VERSION = 2;
+export const PROJECT_FILE_VERSION = 3;
 export const PROJECT_FILE_NAME = 'street-brawl-maker-project.json';
 
 let highScore = 0;
+let difficulty = 'medium';
 let autoSaveEnabled = false;
 let slotsState = null;
 
@@ -194,12 +196,17 @@ export function serializeProject() {
       musicVolume: getMusicVolume(),
       sfxVolume: getSfxVolume(),
       musicEnabled: musicEnabled(),
+      difficulty,
       highScore
     }
   };
 }
 
-function prepareCharacters(list, legacy) {
+function isCustomCharacterId(id) {
+  return /^char-(custom|enemy)-\d+$/.test(id);
+}
+
+function prepareCharacters(list, legacy, refreshCast) {
   if (!Array.isArray(list)) return null;
   const out = [];
   let sawDefault = false;
@@ -207,6 +214,10 @@ function prepareCharacters(list, legacy) {
     if (!item || typeof item !== 'object') continue;
     const id = typeof item.id === 'string' ? item.id.trim() : '';
     if (!id || id.length > 60) continue;
+    // Older saves hold the old cast (older sheets, painted fighters and
+    // retired bosses): drop every non-custom character so the whole cast is
+    // rebuilt fresh from the sprite sheets in characters/.
+    if (refreshCast && !isCustomCharacterId(id)) continue;
     // Old saves keep the old ten-frame built-ins; refresh those with the new
     // sixteen-frame cast while carrying custom characters over.
     if (legacy && isBuiltinCharacterId(id)) continue;
@@ -229,7 +240,7 @@ function prepareCharacters(list, legacy) {
     });
   }
   if (legacy) return out;
-  return out.length > 0 || sawDefault ? out : null;
+  return out.length > 0 || sawDefault || refreshCast ? out : null;
 }
 
 function prepareProps(list) {
@@ -300,7 +311,8 @@ export function applyProject(data) {
     return { ok: false, error: 'That project file is missing its stage.' };
   }
   const legacy = data.version < 2;
-  const characters = prepareCharacters(data.characters, legacy);
+  const refreshCast = data.version < 3;
+  const characters = prepareCharacters(data.characters, legacy, refreshCast);
   if (!characters) {
     return { ok: false, error: 'That project file has no readable characters.' };
   }
@@ -333,6 +345,9 @@ export function applyProject(data) {
   }
   if (settings.sfxVolume !== undefined) {
     setSfxVolume(clamp01(settings.sfxVolume));
+  }
+  if (typeof settings.difficulty === 'string' && DIFFICULTY_ORDER.includes(settings.difficulty)) {
+    difficulty = settings.difficulty;
   }
   const savedHigh = Number(settings.highScore);
   if (settings.highScore !== undefined) {
@@ -467,6 +482,7 @@ function resetLiveProject() {
   propStore.init(buildBuiltinProps());
   stageStore.reset();
   highScore = 0;
+  difficulty = 'medium';
 }
 
 /// Every project slot for the projects screen: the active id, the slot limit
@@ -655,6 +671,20 @@ export function enableAutoSave() {
 
 export function getHighScore() {
   return highScore;
+}
+
+/// The chosen difficulty id: easy, medium or hard.
+export function getDifficulty() {
+  return difficulty;
+}
+
+/// Pick a difficulty (easy, medium or "damn I'm good") and save it with the
+/// project right away.
+export function setDifficulty(value) {
+  if (!DIFFICULTY_ORDER.includes(value) || difficulty === value) return false;
+  difficulty = value;
+  saveProject();
+  return true;
 }
 
 /// Record a finished run's score. Returns the current best and whether this

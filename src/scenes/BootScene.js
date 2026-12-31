@@ -8,6 +8,7 @@ import { buildStageTextures } from '../art/stageArt.js';
 import { propStore } from '../props/propStore.js';
 import { stageStore } from '../stage/stageStore.js';
 import { loadProject, enableAutoSave } from '../project/projectStore.js';
+import { preloadLayerImages } from '../stage/layerImages.js';
 
 export class BootScene extends Phaser.Scene {
   constructor() {
@@ -32,6 +33,7 @@ export class BootScene extends Phaser.Scene {
     }
     buildStageTextures(this);
     loadProject();
+    await preloadLayerImages(stageStore.stage.layers);
     enableAutoSave();
     this.scene.start('Brawl');
   }

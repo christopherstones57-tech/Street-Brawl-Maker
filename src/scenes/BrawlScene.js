@@ -20,6 +20,7 @@ import {
   SCORE_KO,
   STAGE_WIDTH,
   THROW,
+  difficultyDef,
   boxesOverlap,
   hurtBox
 } from '../combat.js';
@@ -31,11 +32,12 @@ import { enemyProfile } from '../characters/roster.js';
 import { propStore } from '../props/propStore.js';
 import { propTextureKey, refreshPropTextures } from '../props/propRenderer.js';
 import { stageStore, obstacleFootprint } from '../stage/stageStore.js';
+import { getLayerImage } from '../stage/layerImages.js';
 import { weatherDef } from '../stage/weatherFx.js';
 import { readGamepad } from '../gamepad.js';
 import { startMusic, setMusicPaused } from '../audio/music.js';
 import { playSfx } from '../audio/sfx.js';
-import { submitScore, getHighScore } from '../project/projectStore.js';
+import { submitScore, getHighScore, getDifficulty } from '../project/projectStore.js';
 import { computeLayout } from '../layout.js';
 import { Enemy } from '../entities/Enemy.js';
 import { Player } from '../entities/Player.js';
@@ -153,6 +155,7 @@ export class BrawlScene extends Phaser.Scene {
     this.comboExpireAt = 0;
     this.dawdleMs = 0;
     this.moveOnNotice = false;
+    this.difficulty = difficultyDef(getDifficulty());
     this.highScore = getHighScore();
     this.newHighScore = false;
     this.runTimeMs = 0;
@@ -231,29 +234,41 @@ export class BrawlScene extends Phaser.Scene {
     this.solidRects = [];
     this.obstacleGroup = this.physics.add.staticGroup();
 
-    // Background layers with their own parallax speeds and depths.
+    // Background layers with their own parallax speeds and depths. A layer
+    // can draw an imported picture instead of the built-in sky, clouds or
+    // skyline art.
     const layers = [...(stage.layers || [])].sort((a, b) => a.depth - b.depth);
     for (const layer of layers) {
       const depth = layer.depth;
       const scale = Number.isFinite(layer.scale) ? layer.scale : 1;
+      const picture = layer.image ? getLayerImage(layer.image) : null;
+      let key = layer.kind === 'sky' ? 'sky-grad' : layer.kind;
+      if (picture) {
+        key = `layer-img-${layer.id}-${layer.image.length}`;
+        if (!this.textures.exists(key)) this.textures.addCanvas(key, picture);
+      }
       if (layer.kind === 'sky') {
         const sprite = this.add
-          .image(0, 0, 'sky-grad')
+          .image(0, 0, key)
           .setOrigin(0, 0)
           .setDepth(depth);
         this.parallaxLayers.push({ kind: 'sky', layer, sprite });
       } else if (layer.kind === 'clouds' || layer.kind === 'skyline') {
-        const key = layer.kind;
-        const source = this.textures.get(key).getSourceImage();
-        const naturalH = source && source.height ? source.height : key === 'clouds' ? 64 : 84;
+        let naturalH;
+        if (picture) {
+          naturalH = picture.height || 64;
+        } else {
+          const source = this.textures.get(key).getSourceImage();
+          naturalH = source && source.height ? source.height : key === 'clouds' ? 64 : 84;
+        }
         const sprite = this.add
           .tileSprite(0, layer.y, STAGE_WIDTH + 128, naturalH * scale, key)
           .setOrigin(0, 1)
           .setTileScale(scale, scale)
           .setDepth(depth);
-        if (key === 'clouds') sprite.setAlpha(0.9);
+        if (layer.kind === 'clouds') sprite.setAlpha(0.9);
         this.parallaxLayers.push({
-          kind: key,
+          kind: layer.kind,
           layer,
           sprite,
           naturalH,
@@ -520,6 +535,7 @@ export class BrawlScene extends Phaser.Scene {
     this.comboExpireAt = 0;
     this.dawdleMs = 0;
     this.moveOnNotice = false;
+    this.difficulty = difficultyDef(getDifficulty());
     this.highScore = getHighScore();
     this.newHighScore = false;
     this.runTimeMs = 0;
@@ -718,13 +734,14 @@ export class BrawlScene extends Phaser.Scene {
     );
   }
 
-  /// Pick a spawn point just outside the visible screen on the left or right
-  /// edge, falling back to whichever side has room inside the stage bounds.
+  /// Pick a spawn point just inside the visible screen's left or right edge,
+  /// falling back to whichever side has room inside the stage bounds, so an
+  /// enemy is never off-screen.
   edgeSpawnX(preferRight) {
     const view = this.cameras.main.worldView;
-    const margin = 28;
-    const leftX = Math.round(view.left - margin);
-    const rightX = Math.round(view.right + margin);
+    const margin = 42;
+    const leftX = Math.round(view.left + margin);
+    const rightX = Math.round(view.right - margin);
     const leftOk = leftX >= 70;
     const rightOk = rightX <= STAGE_WIDTH - 70;
     if (leftOk && rightOk) return preferRight ? rightX : leftX;
@@ -854,30 +871,22 @@ export class BrawlScene extends Phaser.Scene {
     }
   }
 
-  /// Keep every live enemy inside the visible street and the walkable lane so
-  /// a knocked-back or retreating punk can never escape or become unreachable.
-  /// Freshly spawned punks first walk in from just outside the screen edge
-  /// before the player-relative leash applies to them.
+  /// Keep every live enemy inside the visible screen and the walkable lane so
+  /// a knocked-back, dashing or retreating fighter can never leave the view.
   keepEnemyInArena(enemy) {
     if (!enemy || enemy.state === 'dead' || !enemy.body || !enemy.body.enable) return;
-    const halfView = (this.layout ? this.layout.viewW : 560) / 2;
-    const limit = Math.max(160, halfView - 44);
+    const view = this.cameras.main.worldView;
+    const half = 34 * (enemy.depthScale || 1);
+    const minX = Math.max(48, view.left + half);
+    const maxX = Math.max(minX, Math.min(STAGE_WIDTH - 48, view.right - half));
     if (!Number.isFinite(enemy.groundY)) enemy.groundY = this.player.groundY;
     const lane = Phaser.Math.Clamp(enemy.groundY, LANE_MIN_Y, LANE_MAX_Y);
-    let x;
-
+    const x = Phaser.Math.Clamp(enemy.x, minX, maxX);
     if (!enemy.entered) {
-      const view = this.cameras.main.worldView;
-      const edge = 100;
-      const minX = Math.max(48, view.left - edge);
-      const maxX = Math.min(STAGE_WIDTH - 48, view.right + edge);
-      x = Phaser.Math.Clamp(Phaser.Math.Clamp(enemy.x, 48, STAGE_WIDTH - 48), minX, maxX);
+      const limit = Math.max(160, (this.layout ? this.layout.viewW : 560) / 2 - 44);
       if (Math.abs(enemy.x - this.player.x) <= limit) {
         enemy.entered = true;
       }
-    } else {
-      x = Phaser.Math.Clamp(enemy.x, 64, STAGE_WIDTH - 64);
-      x = Phaser.Math.Clamp(x, this.player.x - limit, this.player.x + limit);
     }
 
     if (Math.abs(x - enemy.x) > 0.5 || Math.abs(lane - enemy.groundY) > 0.5) {
@@ -1218,6 +1227,13 @@ export class BrawlScene extends Phaser.Scene {
     return Math.min(COMBO.bonusMax, (combo - COMBO.minBonusCombo + 1) * COMBO.bonusStep);
   }
 
+  /// A long hit chain strengthens each blow, but only up to twice the
+  /// strength of a single hit.
+  comboPower(combo) {
+    if (combo < 2) return 1;
+    return Math.min(COMBO.maxPowerMul, 1 + (combo - 1) * COMBO.powerStep);
+  }
+
   /// Flying thrown enemies: they pass through the lane damaging and knocking
   /// down any enemy in their path, then land and go down themselves.
   updateThrows(time) {
@@ -1313,7 +1329,14 @@ export class BrawlScene extends Phaser.Scene {
         if (!boxesOverlap(playerAttack.box, hurtBox(enemy))) continue;
 
         playerAttack.hitSet.add(enemy);
-        const result = enemy.takeHit(playerAttack.def, this.player);
+        const combo = this.registerCombo(time);
+        const comboBonus = this.comboBonus(combo);
+        const power = this.comboPower(combo);
+        const hitDef =
+          power > 1
+            ? { ...playerAttack.def, damage: playerAttack.def.damage * power }
+            : playerAttack.def;
+        const result = enemy.takeHit(hitDef, this.player);
         if (!result.hit) continue;
 
         const heavy =
@@ -1331,8 +1354,6 @@ export class BrawlScene extends Phaser.Scene {
           heavy || result.ko
         );
         haptic(result.ko || heavy ? 'impact' : 'tick');
-        const combo = this.registerCombo(time);
-        const comboBonus = this.comboBonus(combo);
         const mul = (enemy.profile && enemy.profile.scoreMul) || 1;
         this.addScore(
           Math.round(

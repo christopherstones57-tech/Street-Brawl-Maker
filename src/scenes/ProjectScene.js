@@ -7,8 +7,13 @@ import {
   exportProjectFile,
   importProjectFile,
   projectSummary,
+  getDifficulty,
+  setDifficulty,
   PROJECT_FILE_NAME
 } from '../project/projectStore.js';
+import { DIFFICULTY_ORDER, difficultyDef } from '../combat.js';
+import { stageStore } from '../stage/stageStore.js';
+import { preloadLayerImages } from '../stage/layerImages.js';
 import { getMusicVolume, musicEnabled } from '../audio/music.js';
 import { getSfxVolume, playSfx } from '../audio/sfx.js';
 import { haptic } from '../haptics.js';
@@ -98,7 +103,9 @@ export class ProjectScene extends Phaser.Scene {
     this.leaving = true;
     haptic('tick');
     saveProject();
-    this.scene.start('Brawl');
+    preloadLayerImages(stageStore.stage.layers).then(() => {
+      this.scene.start('Brawl');
+    });
   }
 
   play() {
@@ -107,7 +114,9 @@ export class ProjectScene extends Phaser.Scene {
     haptic('tick');
     saveProject();
     this.registry.set('stagePlaytest', true);
-    this.scene.start('Brawl');
+    preloadLayerImages(stageStore.stage.layers).then(() => {
+      this.scene.start('Brawl');
+    });
   }
 
   /// Open the projects screen to switch between saved games.
@@ -206,11 +215,30 @@ export class ProjectScene extends Phaser.Scene {
     const gap = compact ? 6 : 8;
     const titleH = compact ? 28 : 34;
     const scoreH = compact ? 46 : 56;
-    const infoH = compact ? 76 : 92;
+    const lineH = compact ? 16 : 20;
+    const infoH = lineH * 5 + 12;
     const noteH = compact ? 16 : 20;
+    const diffH = compact ? 30 : 34;
     const statusH = compact ? 16 : 20;
     const contentH =
-      titleH + 4 + scoreH + 4 + infoH + 6 + noteH + gap + btnH + gap + btnH + gap + btnH + gap + statusH + 8;
+      titleH +
+      4 +
+      scoreH +
+      4 +
+      infoH +
+      6 +
+      noteH +
+      gap +
+      diffH +
+      gap +
+      btnH +
+      gap +
+      btnH +
+      gap +
+      btnH +
+      gap +
+      statusH +
+      8;
     const top = Math.max(topH + 6, topH + Math.round((h - topH - contentH) / 2));
     let y = top;
 
@@ -266,14 +294,20 @@ export class ProjectScene extends Phaser.Scene {
       summary.customProps > 0 ? `  (${summary.customProps} imported)` : ''
     }`;
     const stageLine = `Stage  ${summary.waves} waves  \u00b7  ${summary.stageProps} props  \u00b7  ${summary.layers} layers  \u00b7  ${weather}`;
-    const lines = [charsLine, propsLine, stageLine, `Audio  ${musicLabel}  \u00b7  ${sfxLabel}`];
-    const lineH = compact ? 16 : 20;
+    const diffLine = `Difficulty  ${difficultyDef(getDifficulty()).name}`;
+    const lines = [
+      charsLine,
+      propsLine,
+      stageLine,
+      diffLine,
+      `Audio  ${musicLabel}  \u00b7  ${sfxLabel}`
+    ];
     const textTop = y + infoH / 2 - (lines.length * lineH) / 2 + lineH / 2;
     for (let i = 0; i < lines.length; i++) {
       this.makeText(bx + 12, textTop + i * lineH, lines[i], {
         fontStyle: 'bold',
         fontSize: compact ? '10px' : '11px',
-        color: i === 3 ? '#fdba74' : '#cbd5e1'
+        color: i === 4 ? '#fdba74' : i === 3 ? '#fca5a5' : '#cbd5e1'
       }).setOrigin(0, 0.5);
     }
     y += infoH + 6;
@@ -288,6 +322,26 @@ export class ProjectScene extends Phaser.Scene {
       }
     ).setOrigin(0.5);
     y += noteH + gap;
+
+    // Difficulty: enemies are tougher on the harder choices.
+    const diffGap = 4;
+    const dW = Math.floor((panelW - diffGap * 2) / 3);
+    for (let i = 0; i < DIFFICULTY_ORDER.length; i++) {
+      const id = DIFFICULTY_ORDER[i];
+      const def = difficultyDef(id);
+      const active = getDifficulty() === id;
+      this.addButton(
+        bx + i * (dW + diffGap),
+        y,
+        i === 2 ? panelW - (dW + diffGap) * 2 : dW,
+        diffH,
+        def.name,
+        () => this.chooseDifficulty(id),
+        compact ? 9 : 10,
+        active ? { fill: 0x3b0f1a, stroke: COL.gold, text: '#fde68a' } : {}
+      );
+    }
+    y += diffH + gap;
 
     const btnFont = compact ? 12 : 14;
     // PLAY.
@@ -354,6 +408,13 @@ export class ProjectScene extends Phaser.Scene {
       wordWrap: { width: Math.max(160, panelW) }
     }).setOrigin(0.5);
     this.refreshStatus();
+  }
+
+  chooseDifficulty(id) {
+    if (this.leaving || this.importing) return;
+    haptic('tick');
+    setDifficulty(id);
+    this.buildUI();
   }
 
   onSave() {

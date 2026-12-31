@@ -213,7 +213,13 @@ export const stageStore = {
         parallax: Math.max(0, Math.min(1.5, finiteNumber(item.parallax, def.parallax))),
         depth: Math.max(-160, Math.min(-35, finiteNumber(item.depth, def.depth))),
         y: Math.max(-600, Math.min(400, finiteNumber(item.y, def.y))),
-        scale: Math.max(0.25, Math.min(8, finiteNumber(item.scale, def.scale)))
+        scale: Math.max(0.25, Math.min(8, finiteNumber(item.scale, def.scale))),
+        image:
+          typeof item.image === 'string' &&
+          item.image.startsWith('data:image/') &&
+          item.image.length <= 1500000
+            ? item.image
+            : null
       });
     }
 
