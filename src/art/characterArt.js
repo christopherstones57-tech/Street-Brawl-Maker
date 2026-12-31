@@ -18,6 +18,7 @@ import {
 import { BUILTIN_ROSTER } from '../characters/roster.js';
 import { canvasToIndexed } from '../props/quantize.js';
 import { encodePixels, decodePixels } from '../project/projectStore.js';
+import { CHARACTER_SHEET_FILES, buildSheetCharacter } from './spriteSheets.js';
 
 const SS = 2.5;
 // Contour colour drawn around every finished frame and the tint of the rim
@@ -1887,9 +1888,41 @@ export function buildAllBuiltinCharacters() {
   });
 }
 
-// The painted default cast is saved on the device and remembered for later
-// launches: it is only painted again when this version changes with the art.
-const DEFAULTS_VERSION = 1;
+/// Build the full built-in cast using the PNG sprite sheets in characters/
+/// for every character that has one, painting the rest. Returns the cast and
+/// whether every mapped sprite sheet loaded so a failed image never replaces
+/// the cached default cast with painted stand-ins.
+async function buildAllBuiltinCharactersFromSheets() {
+  const cast = [];
+  let sheetsExpected = 0;
+  let sheetsLoaded = 0;
+  for (const def of BUILTIN_ROSTER) {
+    let built = null;
+    const file = CHARACTER_SHEET_FILES[def.id];
+    if (file) {
+      sheetsExpected += 1;
+      try {
+        built = await buildSheetCharacter(file);
+        sheetsLoaded += 1;
+      } catch {
+        built = null;
+      }
+    }
+    if (!built) built = buildBuiltinCharacter(def.id);
+    cast.push({
+      id: def.id,
+      name: def.name,
+      role: def.role,
+      pixels: built.pixels,
+      palette: built.palette
+    });
+  }
+  return { cast, complete: sheetsLoaded === sheetsExpected };
+}
+
+// The default cast is saved on the device and remembered for later launches:
+// it is rebuilt only when this version changes with the art.
+const DEFAULTS_VERSION = 2;
 const DEFAULTS_STORAGE_KEY = 'street-brawl-maker.defaults.v1';
 
 function saveDefaultCast(cast) {
@@ -1938,17 +1971,34 @@ function loadDefaultCast() {
 }
 
 /// Make sure the character store holds the built-in cast before a scene uses
-/// it (boot, brawl or any of the editors). The cast is painted once, saved on
-/// the device as its default characters and remembered from there on.
+/// it (boot, brawl or any of the editors). Synchronous fallback used by the
+/// scenes: the boot scene loads the sprite-sheet cast ahead of them, so this
+/// only paints when the store was not prepared yet.
 export function ensureCharacterStore() {
   if (!characterStore.ready) {
     const saved = loadDefaultCast();
     if (saved) {
       characterStore.init(saved);
     } else {
-      const built = buildAllBuiltinCharacters();
-      characterStore.init(built);
-      saveDefaultCast(built);
+      characterStore.init(buildAllBuiltinCharacters());
+    }
+  }
+  return characterStore;
+}
+
+/// Async version used at boot: builds the default cast from the PNG sprite
+/// sheets in characters/ (falling back to painted fighters for any missing
+/// sheet), saves it on the device as the remembered default cast and seeds the
+/// character store before the brawl or editors start.
+export async function ensureCharacterStoreLoaded() {
+  if (!characterStore.ready) {
+    const saved = loadDefaultCast();
+    if (saved) {
+      characterStore.init(saved);
+    } else {
+      const { cast, complete } = await buildAllBuiltinCharactersFromSheets();
+      characterStore.init(cast);
+      if (complete) saveDefaultCast(cast);
     }
   }
   return characterStore;

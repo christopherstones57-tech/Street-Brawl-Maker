@@ -1,8 +1,8 @@
-// First scene: draws every texture the game uses (there are no external art
-// files), prepares the editable character sheets and prop library, then hands
+// First scene: prepares the editable character sheets (from the PNG sprite
+// sheets in characters/ and the painted bosses) and prop library, then hands
 // over to the brawl.
 
-import { ensureCharacterStore } from '../art/characterArt.js';
+import { ensureCharacterStoreLoaded } from '../art/characterArt.js';
 import { buildBuiltinProps } from '../art/propArt.js';
 import { buildStageTextures } from '../art/stageArt.js';
 import { propStore } from '../props/propStore.js';
@@ -14,8 +14,16 @@ export class BootScene extends Phaser.Scene {
     super('Boot');
   }
 
-  create() {
-    ensureCharacterStore();
+  async create() {
+    const loading = this.add
+      .text(this.scale.width / 2, this.scale.height / 2, 'LOADING…', {
+        fontFamily: 'system-ui, -apple-system, "Segoe UI", sans-serif',
+        fontSize: '18px',
+        color: '#f2c14e'
+      })
+      .setOrigin(0.5);
+    await ensureCharacterStoreLoaded();
+    loading.destroy();
     if (!propStore.ready) {
       propStore.init(buildBuiltinProps());
     }

@@ -1,15 +1,15 @@
 # Street Brawl Maker
 
-Version 0.14.0
+Version 0.15.0
 
-A 2D side-scrolling beat 'em up with built-in character, prop and stage editors plus dynamic weather. Play as Rex against sixteen enemy types and five bosses, draw and recolour the smooth vector-painted fighters, edit the roadside buildings and street furniture, import PNG sprites or whole sprite sheets, create your own enemies, or build your own scrolling stage with parallax layers, placed props, solid obstacles, enemy waves and weather, then playtest it straight away.
+A 2D side-scrolling beat 'em up with built-in character, prop and stage editors plus dynamic weather. Play as Rex against sixteen enemy types and five bosses, draw and recolour the detailed sixteen-frame fighters, edit the roadside buildings and street furniture, import PNG sprites or whole sprite sheets, create your own enemies, or build your own scrolling stage with parallax layers, placed props, solid obstacles, enemy waves and weather, then playtest it straight away.
 
 Everything runs client-side with no build step: plain HTML, CSS, ES modules and a vendored Phaser 4 runtime.
 
 ## Features
 
 - **Playable street brawl** — a Final Fight-style street stage with a built-in fighter (Rex), sixteen enemy types (from the street punk to the rival) and five bosses (King Titan, Madam Viper, Iron Jaw, Night Wolf and General Chaos). Move left and right and up and down across the street lane, jump, punch, kick, flying kick and fire three limited special moves; clear the stage's waves to win or get knocked out and retry. Enemies unlock as the stage goes on, and the last enemy of the final wave is a larger, tougher boss.
-- **Better looking characters** — every built-in fighter is painted with smooth canvas shapes (gradients, tapered limbs, faces, hair, clothes and gear) at a supersampled resolution, then quantised into the editable 256-colour indexed sheet, so they look detailed rather than blocky pixel art.
+- **Better looking characters** — Rex and the sixteen street enemies use the detailed sixteen-frame sprite sheets in `characters/` (white backdrop removed, frames scaled into the editable 64x128 cells and quantised into each character's 256-colour indexed sheet), while the five bosses and the Boss Punk are painted with smooth canvas shapes (gradients, tapered limbs, faces, hair, clothes and gear) at a supersampled resolution, then quantised into the same indexed sheet format, so every fighter stays fully editable.
 - **Hitboxes and hurtboxes** — attacks connect through editable hitbox and hurtbox rectangles; hits reduce health, cause knockback and can KO. The HUD shows health, special stocks, score and enemies remaining.
 - **Combo counter** — consecutive hits raise a COMBO counter on the HUD that pops with every hit and fades out after a short pause without a hit; chains of three or more hits add a small extra score bonus per hit (up to +30).
 - **Throws** — punch while adjacent to an enemy to grab them: the enemy cannot act while held and the grab breaks on its own after a short time (or if you get hit). Punch again to throw them forward: their flying body damages and knocks down any enemies in its path, and the thrown enemy is knocked down on landing too.
@@ -70,7 +70,9 @@ src/props/quantize.js          RGBA to indexed pixels + 256-slot palette convers
 src/props/imageImport.js       Crop/slice helpers for turning PNGs into props or characters
 src/stage/stageStore.js        Editable stage: layers, props, obstacles, waves, start, weather
 src/stage/weatherFx.js         Selectable weather drawing and the screen weather overlay
-src/art/characterArt.js        Vector-drawn smooth art for Rex, 16 enemies and 5 bosses
+src/art/characterArt.js        Vector-drawn smooth art for the bosses and painted fallbacks, default cast cache
+src/art/spriteSheets.js        Loads the PNG sprite sheets in characters/ as the default fighter sheets
+characters/                    Sixteen-frame horizontal sprite sheets used for Rex and the sixteen enemies
 src/art/propArt.js             Code-drawn pixel art for the built-in prop library
 src/art/stageArt.js            Code-drawn street, skyline, clouds, sky and effects
 src/entities/                  Fighter, Player and Enemy physics and state machines
@@ -92,7 +94,7 @@ assets/icon.png                App icon
 
 ## Builds
 
-- **Browser / HTML5:** zip `index.html`, `game.json`, `src/`, `styles/`, `vendor/` and `assets/` (with `index.html` at the root) and upload as an HTML5 build.
-- **Windows `.exe`:** a small Tauri (WebView2) wrapper in `desktop/`. GitHub Actions syncs the wrapper's version from `game.json` (`scripts/sync-version.mjs`), builds a standalone `Street-Brawl-Maker-Windows.exe` (checked to carry the same version as `game.json`) and publishes it alongside `Street-Brawl-Maker-HTML5.zip` on the `dist` branch and to the GitHub release for version `0.14.0`.
+- **Browser / HTML5:** zip `index.html`, `game.json`, `src/`, `styles/`, `vendor/`, `assets/` and `characters/` (with `index.html` at the root) and upload as an HTML5 build.
+- **Windows `.exe`:** a small Tauri (WebView2) wrapper in `desktop/`. GitHub Actions syncs the wrapper's version from `game.json` (`scripts/sync-version.mjs`), builds a standalone `Street-Brawl-Maker-Windows.exe` (checked to carry the same version as `game.json`) and publishes it alongside `Street-Brawl-Maker-HTML5.zip` on the `dist` branch and to the GitHub release for version `0.15.0`.
 
-To build the Windows exe locally, copy `index.html`, `game.json`, `src/`, `styles/`, `vendor/` and `assets/` into `desktop/app/`, run `npx tauri icon ../assets/icon.png` from `desktop/`, then `npm install` and `npm run build`; the exe lands in `desktop/src-tauri/target/release/`.
+To build the Windows exe locally, copy `index.html`, `game.json`, `src/`, `styles/`, `vendor/`, `assets/` and `characters/` into `desktop/app/`, run `npx tauri icon ../assets/icon.png` from `desktop/`, then `npm install` and `npm run build`; the exe lands in `desktop/src-tauri/target/release/`.

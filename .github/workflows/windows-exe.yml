@@ -40,6 +40,7 @@ jobs:
           Copy-Item styles desktop/app/styles -Recurse -Force
           Copy-Item vendor desktop/app/vendor -Recurse -Force
           Copy-Item assets desktop/app/assets -Recurse -Force
+          Copy-Item characters desktop/app/characters -Recurse -Force
 
       - name: Install the Tauri CLI
         working-directory: desktop
@@ -77,7 +78,7 @@ jobs:
         shell: pwsh
         run: |
           if (-not (Test-Path out)) { New-Item -ItemType Directory -Path out | Out-Null }
-          Compress-Archive -Path index.html,game.json,src,styles,vendor,assets -DestinationPath out/Street-Brawl-Maker-HTML5.zip -Force
+          Compress-Archive -Path index.html,game.json,src,styles,vendor,assets,characters -DestinationPath out/Street-Brawl-Maker-HTML5.zip -Force
           Write-Host "Size: $((Get-Item out/Street-Brawl-Maker-HTML5.zip).Length) bytes"
 
       - name: Upload the exe artifact
