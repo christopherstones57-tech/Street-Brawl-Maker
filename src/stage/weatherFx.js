@@ -7,9 +7,8 @@ export const WEATHER_DEFS = {
   clear: {
     id: 'clear',
     name: 'CLEAR',
-    desc: 'Calm skies with slowly drifting clouds.',
+    desc: 'Calm, clear skies over the street.',
     wind: 0.1,
-    cloudSpeed: 1,
     tint: null,
     tintAlpha: 0
   },
@@ -18,7 +17,6 @@ export const WEATHER_DEFS = {
     name: 'RAIN',
     desc: 'Steady falling rain on a light breeze.',
     wind: 0.7,
-    cloudSpeed: 1.9,
     tint: '#5d7894',
     tintAlpha: 0.1
   },
@@ -27,7 +25,6 @@ export const WEATHER_DEFS = {
     name: 'STORM',
     desc: 'Driving wind, heavy rain and lightning strikes.',
     wind: 1.8,
-    cloudSpeed: 2.8,
     tint: '#0a1224',
     tintAlpha: 0.3
   },
@@ -36,7 +33,6 @@ export const WEATHER_DEFS = {
     name: 'SNOW',
     desc: 'Soft drifting snowflakes on a cold breeze.',
     wind: 0.5,
-    cloudSpeed: 1.3,
     tint: '#dbe7f5',
     tintAlpha: 0.08
   },
@@ -45,7 +41,6 @@ export const WEATHER_DEFS = {
     name: 'FOG',
     desc: 'Thick fog banks rolling across the street.',
     wind: 0.15,
-    cloudSpeed: 0.6,
     tint: '#c7d0da',
     tintAlpha: 0.32
   }

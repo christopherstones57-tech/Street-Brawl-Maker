@@ -1,7 +1,7 @@
-// Baked built-in demo artwork: gzip-compressed binary chunks (base64) holding
-// the indexed props, clouds and animated skyline frames decoded by demoArt.js.
-// Generated from the arcade house, street prop, cloud and GIF artwork so the
-// built-in demo plays with the real pictures without shipping large originals.
+// Old-save metadata: gzip-compressed binary chunks (base64) holding the sizes
+// of the retired demo props, read by demoArt.js so older saves can be
+// recognised and upgraded. The baked clouds, skyline and windmill chunks are
+// no longer decoded or drawn anywhere in the app.
 
 export const DEMO_ART_CHUNKS = [
 

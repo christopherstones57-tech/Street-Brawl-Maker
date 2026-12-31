@@ -1,0 +1,10 @@
+[
+  { "file": "arcade_metal_extension_ladder.png", "name": "METAL LADDER" },
+  { "file": "arcade_red_stepladder.png", "name": "RED STEPLADDER" },
+  { "file": "arcade_red_telephone_box_prop.png", "name": "RED PHONE BOX" },
+  { "file": "arcade_street_bench.png", "name": "STREET BENCH" },
+  { "file": "arcade_tree_autumn_maple.png", "name": "AUTUMN MAPLE" },
+  { "file": "arcade_tree_cherry_blossom.png", "name": "CHERRY BLOSSOM" },
+  { "file": "arcade_tree_evergreen_pine.png", "name": "EVERGREEN PINE" },
+  { "file": "arcade_wooden_ladder.png", "name": "WOODEN LADDER" }
+]

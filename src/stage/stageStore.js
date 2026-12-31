@@ -16,7 +16,6 @@ import { propStore } from '../props/propStore.js';
 import {
   DEMO_BUILDING_IDS,
   DEMO_ROADSIDE_IDS,
-  DEMO_LAYER_KEYS,
   OLD_BUILDING_PROP_IDS,
   OLD_ROADSIDE_PROP_IDS,
   demoArtScale,
@@ -35,8 +34,17 @@ export const WEATHER_ORDER = ['clear', 'rain', 'storm', 'snow', 'fog'];
 
 export const LAYER_DEFS = {
   sky: { name: 'SKY', parallax: 0, depth: -100, y: 0, scale: 1 },
-  clouds: { name: 'CLOUDS', parallax: 0.12, depth: -95, y: -180, scale: 2 },
-  skyline: { name: 'SKYLINE', parallax: 0.25, depth: -90, y: 10, scale: 4 }
+  backdrop: { name: 'BACKDROP', parallax: 0.25, depth: -90, y: 10, scale: 4 }
+};
+
+/// Older saves named their tiled picture layers clouds and skyline. They are
+/// read back as plain backdrop layers (or dropped when they held the removed
+/// built-in blocky artwork).
+const LAYER_KIND_ALIASES = {
+  sky: 'sky',
+  backdrop: 'backdrop',
+  clouds: 'backdrop',
+  skyline: 'backdrop'
 };
 
 export function laneDepth(y) {
@@ -98,7 +106,7 @@ function buildDemoDefaultStage() {
         depth: -95,
         y: -180,
         scale: 2,
-        image: DEMO_LAYER_KEYS.clouds
+        image: 'builtin:clouds'
       },
       {
         id: 'layer-skyline-1',
@@ -107,7 +115,7 @@ function buildDemoDefaultStage() {
         depth: -90,
         y: 10,
         scale: 4,
-        image: DEMO_LAYER_KEYS.skyline
+        image: 'builtin:skyline'
       }
     ],
     props: [],
@@ -408,26 +416,29 @@ export const stageStore = {
     const layers = [];
     for (const item of saved.layers) {
       if (!item || typeof item !== 'object') continue;
-      if (!LAYER_DEFS[item.kind]) continue;
-      // The old animated windmill layer was removed from the game.
-      if (item.image === 'builtin:windmill') continue;
-      const def = LAYER_DEFS[item.kind];
+      const kind = LAYER_KIND_ALIASES[item.kind];
+      if (!kind) continue;
+      const image =
+        typeof item.image === 'string' &&
+        item.image.startsWith('data:image/') &&
+        item.image.length <= 1500000
+          ? item.image
+          : null;
+      // The built-in blocky cloud and skyline pictures are gone: an old
+      // cloud/skyline layer without its own imported picture is dropped.
+      if (kind === 'backdrop' && !image) continue;
+      const def = LAYER_DEFS[kind];
       let id = typeof item.id === 'string' ? item.id.trim().slice(0, 60) : '';
       if (!id || used.has(id)) id = makeRestoreId('layer', used);
       else used.add(id);
       layers.push({
         id,
-        kind: item.kind,
+        kind,
         parallax: Math.max(0, Math.min(1.5, finiteNumber(item.parallax, def.parallax))),
         depth: Math.max(-160, Math.min(-35, finiteNumber(item.depth, def.depth))),
         y: Math.max(-600, Math.min(400, finiteNumber(item.y, def.y))),
         scale: Math.max(0.25, Math.min(8, finiteNumber(item.scale, def.scale))),
-        image:
-          typeof item.image === 'string' &&
-          (item.image.startsWith('data:image/') || item.image.startsWith('builtin:')) &&
-          item.image.length <= 1500000
-            ? item.image
-            : null
+        image
       });
     }
 
@@ -583,6 +594,6 @@ export const stageStore = {
   },
 
   layerDefaults(kind) {
-    return { ...(LAYER_DEFS[kind] || LAYER_DEFS.skyline) };
+    return { ...(LAYER_DEFS[kind] || LAYER_DEFS.backdrop) };
   }
 };

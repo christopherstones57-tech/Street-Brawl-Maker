@@ -1,12 +1,12 @@
-// Imported pictures for the stage's background layers (sky, clouds, skyline).
+// Imported pictures for the stage's background layers (sky and backdrops).
 // A layer keeps its picture as a data URL in the project save; imported files
 // are scaled down first so they stay a sensible size. PNGs, JPEGs and other
 // still pictures decode to one canvas; animated GIFs decode to a list of
 // frames so backgrounds can move as you play. Decoded pictures are cached so
-// the brawl and the stage editor can draw them at once.
+// the brawl and the stage editor can draw them at once. The app ships no
+// built-in background pictures of its own.
 
 import { decodeGif, dataUrlToBytes } from './gifDecoder.js';
-import { getDemoLayerAsset, isDemoLayerKey } from '../art/demoArt.js';
 
 export const LAYER_IMAGE_MAX_W = 800;
 export const LAYER_IMAGE_MAX_H = 400;
@@ -23,30 +23,16 @@ export function isGifDataUrl(dataUrl) {
   return typeof dataUrl === 'string' && dataUrl.indexOf('data:image/gif') === 0;
 }
 
-/// Whether a layer image value is one of the built-in demo pictures.
-export function isBuiltinLayerImage(value) {
-  return isDemoLayerKey(value);
-}
-
-/// Whether a layer image value (an imported GIF data URL or a built-in demo
-/// animation) plays frame by frame.
+/// Whether a layer image value (an imported GIF data URL) plays frame by
+/// frame.
 export function isAnimatedLayerImage(value) {
-  if (isGifDataUrl(value)) return true;
-  if (isBuiltinLayerImage(value)) {
-    const asset = getDemoLayerAsset(value, 'clear');
-    return Boolean(asset && asset.type === 'animated');
-  }
-  return false;
+  return isGifDataUrl(value);
 }
 
 /// The decoded canvas for a still layer picture, or null while it is still
 /// loading. The optional callback fires once when the picture is ready.
-export function getLayerImage(dataUrl, onReady, weatherId) {
+export function getLayerImage(dataUrl, onReady) {
   if (typeof dataUrl !== 'string' || !dataUrl) return null;
-  if (isBuiltinLayerImage(dataUrl)) {
-    const asset = getDemoLayerAsset(dataUrl, weatherId);
-    return asset && asset.canvas ? asset.canvas : null;
-  }
   const ready = decoded.get(dataUrl);
   if (ready) return ready;
   let waiters = pending.get(dataUrl);
@@ -86,11 +72,7 @@ export function getLayerImage(dataUrl, onReady, weatherId) {
 
 /// Decode an animated GIF layer picture into its composited frames (cached
 /// for the session). Returns { width, height, frames, delays, total } or null.
-export function getLayerGif(dataUrl, weatherId) {
-  if (isBuiltinLayerImage(dataUrl)) {
-    const asset = getDemoLayerAsset(dataUrl, weatherId);
-    return asset && asset.gif ? asset.gif : null;
-  }
+export function getLayerGif(dataUrl) {
   if (!isGifDataUrl(dataUrl)) return null;
   const hit = gifs.get(dataUrl);
   if (hit) return hit;
@@ -122,24 +104,16 @@ export function gifFrameIndex(gif, timeMs) {
 
 /// The canvas to draw for a layer picture at a given time: the right GIF
 /// frame for an animation, or the decoded still picture.
-export function layerFrameCanvas(dataUrl, timeMs, onReady, weatherId) {
+export function layerFrameCanvas(dataUrl, timeMs, onReady) {
   if (!dataUrl) return null;
-  if (isBuiltinLayerImage(dataUrl)) {
-    const asset = getDemoLayerAsset(dataUrl, weatherId);
-    if (!asset) return null;
-    if (asset.type === 'animated') {
-      const gif = asset.gif;
-      return gif.frames[gifFrameIndex(gif, timeMs)];
-    }
-    return asset.canvas;
-  }
   if (isGifDataUrl(dataUrl)) {
-    const gif = getLayerGif(dataUrl, weatherId);
+    const gif = getLayerGif(dataUrl);
     if (!gif) return null;
     return gif.frames[gifFrameIndex(gif, timeMs)];
   }
-  return getLayerImage(dataUrl, onReady, weatherId);
+  return getLayerImage(dataUrl, onReady);
 }
+
 
 /// Decode an image or animated GIF file picked for a layer, scale still
 /// pictures down to a sensible size and return it as a data URL for the
@@ -219,7 +193,7 @@ export function importLayerImageFile(file) {
 
 /// Decode every layer picture the stage uses, so the brawl and the stage
 /// editor can draw them straight away.
-export function preloadLayerImages(layers, weatherId) {
+export function preloadLayerImages(layers) {
   const list = Array.isArray(layers) ? layers : [];
   return Promise.all(
     list
@@ -227,12 +201,6 @@ export function preloadLayerImages(layers, weatherId) {
       .map(
         (layer) =>
           new Promise((resolve) => {
-            if (isBuiltinLayerImage(layer.image)) {
-              getLayerImage(layer.image, () => resolve(), weatherId);
-              getLayerGif(layer.image, weatherId);
-              resolve();
-              return;
-            }
             if (isGifDataUrl(layer.image)) {
               getLayerGif(layer.image);
               resolve();

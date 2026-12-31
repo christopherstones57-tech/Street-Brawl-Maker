@@ -141,9 +141,6 @@ export class StageEditorScene extends Phaser.Scene {
     this.wavePageSize = 4;
 
     this.layerCanvases = {
-      sky: this.getTextureCanvas('sky-grad'),
-      skyline: this.getTextureCanvas('skyline'),
-      clouds: this.getTextureCanvas('clouds'),
       street: this.getTextureCanvas('street-strip')
     };
 
@@ -1086,10 +1083,9 @@ export class StageEditorScene extends Phaser.Scene {
     }
 
     const addY = cy + ch - controlsH - addRowH - 2 + 4;
-    const aw = Math.floor((cw - 8) / 3);
+    const aw = Math.floor((cw - 4) / 2);
     this.addButton(cx, addY, aw, addRowH - 2, '+ SKY', () => this.addLayer('sky'), 9, this.panelContent);
-    this.addButton(cx + aw + 4, addY, aw, addRowH - 2, '+ CLOUDS', () => this.addLayer('clouds'), 9, this.panelContent);
-    this.addButton(cx + (aw + 4) * 2, addY, aw, addRowH - 2, '+ SKYLINE', () => this.addLayer('skyline'), 9, this.panelContent);
+    this.addButton(cx + aw + 4, addY, aw, addRowH - 2, '+ BACKDROP', () => this.addLayer('backdrop'), 9, this.panelContent);
 
     const ctrlY = cy + ch - controlsH + 4;
     const layer = stage.layers.find((l) => l.id === this.selectedLayerId);
@@ -1146,7 +1142,7 @@ export class StageEditorScene extends Phaser.Scene {
   }
 
   /// Import a PNG, GIF or other picture as the selected layer's graphic:
-  /// houses, clouds, sky, skyline — anything painted behind the street.
+  /// a sky picture, a far backdrop, anything painted behind the street.
   /// Animated GIFs play in the editor and in the brawl.
   importLayerPng() {
     const layerId = this.selectedLayerId;
@@ -1691,7 +1687,7 @@ export class StageEditorScene extends Phaser.Scene {
     this.makeText(
       cx,
       infoY,
-      `WIND x${def.wind.toFixed(1)}  CLOUDS x${def.cloudSpeed.toFixed(1)}`,
+      `WIND x${def.wind.toFixed(1)}`,
       { fontStyle: 'bold', fontSize: '9px', color: '#94a3b8' },
       this.panelContent
     );
@@ -1752,7 +1748,6 @@ export class StageEditorScene extends Phaser.Scene {
     ctx.clip();
     ctx.imageSmoothingEnabled = false;
 
-    const weather = weatherDef(stage.weather);
     const drawables = [];
     for (const layer of stage.layers || []) {
       drawables.push({ type: 'layer', item: layer, depth: layer.depth });
@@ -1782,13 +1777,16 @@ export class StageEditorScene extends Phaser.Scene {
               time,
               () => {
                 this.viewDirty = true;
-              },
-              weather.id
+              }
             )
           : null;
         if (layer.kind === 'sky') {
           if (picture) {
+            ctx.save();
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'high';
             ctx.drawImage(picture, 0, 0, W, H);
+            ctx.restore();
           } else {
             const g = ctx.createLinearGradient(0, 0, 0, H);
             g.addColorStop(0, '#14548f');
@@ -1798,7 +1796,7 @@ export class StageEditorScene extends Phaser.Scene {
             ctx.fillRect(0, 0, W, H);
           }
         } else {
-          const src = picture || this.layerCanvases[layer.kind];
+          const src = picture;
           if (!src) continue;
           const sc = layer.scale || 1;
           const pw = src.width * sc * zoom;
@@ -1806,11 +1804,11 @@ export class StageEditorScene extends Phaser.Scene {
           if (pw < 1 || ph < 1) continue;
           const bottom = (layer.y - STAGE_EDIT_TOP) * zoom;
           const top = bottom - ph;
-          const drift = layer.kind === 'clouds' ? time * 0.02 * weather.cloudSpeed : 0;
-          const offsetTex = panX * (layer.parallax || 0) + drift;
+          const offsetTex = panX * (layer.parallax || 0);
           const shift = mod(offsetTex * sc * zoom, pw);
           ctx.save();
-          ctx.globalAlpha = layer.kind === 'clouds' ? 0.9 : 1;
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
           for (let x = -shift - pw; x < W; x += pw) {
             ctx.drawImage(src, 0, 0, src.width, src.height, x, top, pw, ph);
           }
@@ -2065,9 +2063,7 @@ export class StageEditorScene extends Phaser.Scene {
     const stage = stageStore.stage;
     const animated =
       stage.weather !== 'clear' ||
-      (stage.layers || []).some(
-        (l) => l.kind === 'clouds' || (l.image && isAnimatedLayerImage(l.image))
-      );
+      (stage.layers || []).some((l) => l.image && isAnimatedLayerImage(l.image));
     if (this.viewDirty || (animated && time - this.lastDraw >= 80)) {
       this.viewDirty = false;
       this.lastDraw = time;

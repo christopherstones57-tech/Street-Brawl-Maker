@@ -1,5 +1,5 @@
 // Projects screen: every saved game side by side on this device. Each slot is
-// a rounded card with a small skyline banner for its stage weather, its name
+// a rounded card with a small weather banner for its stage weather, its name
 // and stats and LOAD / RENAME / DELETE buttons; the active project is
 // highlighted. NEW PROJECT and DUPLICATE CURRENT sit along the bottom bar.
 
@@ -321,7 +321,7 @@ export class ProjectSlotsScene extends Phaser.Scene {
     if (this.dialog) this.buildDialog();
   }
 
-  /// Small skyline banner for a slot card, tinted by its stage weather.
+  /// Small weather banner for a slot card, tinted by its stage weather.
   makeBannerTexture(weather) {
     const bw = 96;
     const bh = 28;
@@ -336,17 +336,12 @@ export class ProjectSlotsScene extends Phaser.Scene {
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, bw, bh);
 
-    // Skyline: blocky buildings of varying height along the bottom.
-    ctx.fillStyle = weather === 'snow' || weather === 'fog' ? '#334155' : '#0f172a';
-    const heights = [10, 16, 8, 13, 18, 9, 14, 11, 17, 7, 12, 15];
-    let x = 0;
-    let i = 0;
-    while (x < bw) {
-      const w = 8 + ((i * 5) % 7);
-      ctx.fillRect(x, bh - heights[i % heights.length], w, heights[i % heights.length]);
-      x += w + 1;
-      i += 1;
-    }
+    // Soft horizon haze so the banner reads as a stretch of sky.
+    const haze = ctx.createLinearGradient(0, bh * 0.45, 0, bh);
+    haze.addColorStop(0, 'rgba(255, 255, 255, 0)');
+    haze.addColorStop(1, 'rgba(255, 255, 255, 0.22)');
+    ctx.fillStyle = haze;
+    ctx.fillRect(0, 0, bw, bh);
 
     if (weather === 'rain' || weather === 'storm') {
       ctx.strokeStyle = 'rgba(191, 219, 254, 0.8)';
@@ -411,7 +406,7 @@ export class ProjectSlotsScene extends Phaser.Scene {
     g.strokeRoundedRect(x, y, w, h, 10);
     container.add(g);
 
-    // Banner strip drawn from the slot's stage skyline and weather.
+    // Banner strip drawn from the slot's stage weather.
     const key = this.makeBannerTexture(slot.stats.weather);
     const banner = this.add
       .image(x + pad, y + pad, key)

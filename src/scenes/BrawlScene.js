@@ -33,7 +33,6 @@ import { propStore } from '../props/propStore.js';
 import { propTextureKey, refreshPropTextures } from '../props/propRenderer.js';
 import { stageStore, obstacleFootprint } from '../stage/stageStore.js';
 import { getLayerImage, getLayerGif, gifFrameIndex } from '../stage/layerImages.js';
-import { weatherDef } from '../stage/weatherFx.js';
 import { readGamepad } from '../gamepad.js';
 import { startMusic, setMusicPaused } from '../audio/music.js';
 import { playSfx } from '../audio/sfx.js';
@@ -167,7 +166,6 @@ export class BrawlScene extends Phaser.Scene {
     this.keyRight = false;
     this.keyUp = false;
     this.keyDown = false;
-    this.cloudDrift = 0;
 
     this.intent = {
       axis: 0,
@@ -239,15 +237,16 @@ export class BrawlScene extends Phaser.Scene {
     this.obstacleGroup = this.physics.add.staticGroup();
 
     // Background layers with their own parallax speeds and depths. A layer
-    // can draw an imported picture — a still PNG or an animated GIF — instead
-    // of the built-in sky, clouds or skyline art.
+    // draws an imported picture — a still PNG or an animated GIF. A sky layer
+    // without a picture falls back to the smooth sky gradient; a backdrop
+    // without a picture draws nothing.
     const layers = [...(stage.layers || [])].sort((a, b) => a.depth - b.depth);
     for (const layer of layers) {
       const depth = layer.depth;
       const scale = Number.isFinite(layer.scale) ? layer.scale : 1;
-      const gif = layer.image ? getLayerGif(layer.image, this.weatherId) : null;
-      const picture = !gif && layer.image ? getLayerImage(layer.image, null, this.weatherId) : null;
-      let key = layer.kind === 'sky' ? 'sky-grad' : layer.kind;
+      const gif = layer.image ? getLayerGif(layer.image) : null;
+      const picture = !gif && layer.image ? getLayerImage(layer.image, null) : null;
+      let key = 'sky-grad';
       let gifState = null;
       const weatherTag = this.weatherId;
       if (gif) {
@@ -274,22 +273,13 @@ export class BrawlScene extends Phaser.Scene {
           .setOrigin(0, 0)
           .setDepth(depth);
         this.parallaxLayers.push({ kind: 'sky', layer, sprite, gifState });
-      } else if (layer.kind === 'clouds' || layer.kind === 'skyline') {
-        let naturalH;
-        if (gif) {
-          naturalH = gif.height || 64;
-        } else if (picture) {
-          naturalH = picture.height || 64;
-        } else {
-          const source = this.textures.get(key).getSourceImage();
-          naturalH = source && source.height ? source.height : key === 'clouds' ? 64 : 84;
-        }
+      } else if (gif || picture) {
+        const naturalH = gif ? gif.height || 64 : picture.height || 64;
         const sprite = this.add
           .tileSprite(0, layer.y, STAGE_WIDTH + 128, naturalH * scale, key)
           .setOrigin(0, 1)
           .setTileScale(scale, scale)
           .setDepth(depth);
-        if (layer.kind === 'clouds') sprite.setAlpha(0.9);
         this.parallaxLayers.push({
           kind: layer.kind,
           layer,
@@ -374,8 +364,6 @@ export class BrawlScene extends Phaser.Scene {
     if (!this.parallaxLayers) return;
     const cam = this.cameras.main;
     const view = cam.worldView;
-    const def = weatherDef(this.weatherId);
-    this.cloudDrift += delta * 0.02 * def.cloudSpeed;
     for (const item of this.parallaxLayers) {
       if (!item.sprite) continue;
       if (item.gifState) {
@@ -395,8 +383,7 @@ export class BrawlScene extends Phaser.Scene {
       } else {
         item.sprite.x = view.x - 16;
         const parallax = item.layer.parallax || 0;
-        item.sprite.tilePositionX =
-          cam.scrollX * parallax + (item.kind === 'clouds' ? this.cloudDrift : 0);
+        item.sprite.tilePositionX = cam.scrollX * parallax;
       }
     }
   }
@@ -469,7 +456,7 @@ export class BrawlScene extends Phaser.Scene {
     cam.setViewport(0, 0, layout.playW, layout.playH);
     cam.setZoom(layout.zoom);
 
-    // Keep the horizon around 58% down so the sky, clouds and skyline are
+    // Keep the horizon around 58% down so the sky and backdrop layers are
     // visible above the street on both portrait and wide screens.
     const horizon = 0.58;
     this.camTopY = -horizon * layout.viewH;

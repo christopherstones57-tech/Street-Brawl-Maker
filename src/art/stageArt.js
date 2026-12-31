@@ -1,6 +1,7 @@
-// Code-drawn pixel art for the street: sky gradient, far skyline, the road
+// Code-drawn pixel art for the street: smooth sky gradient, the road
 // surface and combat effect textures. Houses and props live in the prop
-// library (src/props/imageProps.js and src/props/propStore.js) instead.
+// library (src/props/imageProps.js and src/props/propStore.js) instead, and
+// background layers are drawn only from imported pictures.
 
 function hash(n) {
   const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
@@ -33,61 +34,6 @@ function buildSky(scene) {
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 8, 256);
   addTexture(scene, 'sky-grad', canvas);
-}
-
-function buildSkyline(scene) {
-  const W = 128;
-  const H = 84;
-  const canvas = makeCanvas(W, H);
-  const ctx = canvas.getContext('2d');
-  let x = -4;
-  let i = 0;
-  while (x < W) {
-    const w = 12 + Math.floor(hash(i * 3.1) * 12);
-    const top = 22 + Math.floor(hash(i * 7.7 + 2) * 34);
-    put(ctx, x, top, w, H - top, '#2a5b8c');
-    put(ctx, x, top, w, 2, '#3b75aa');
-    put(ctx, x + w - 2, top, 2, H - top, '#224b75');
-    if (hash(i + 11) > 0.55) {
-      put(ctx, x + Math.floor(w / 2), top - 8, 1, 8, '#2a5b8c');
-      put(ctx, x + Math.floor(w / 2) - 1, top - 9, 3, 2, '#ff6b6b');
-    }
-    for (let wy = top + 5; wy < H - 6; wy += 7) {
-      for (let wx = x + 3; wx < x + w - 3; wx += 6) {
-        const lit = hash(wx * 0.9 + wy * 1.7 + i) > 0.72;
-        put(ctx, wx, wy, 2, 3, lit ? '#ffd77a' : '#356b9c');
-      }
-    }
-    x += w - 1;
-    i++;
-  }
-  addTexture(scene, 'skyline', canvas);
-}
-
-function buildClouds(scene) {
-  const W = 256;
-  const H = 64;
-  const canvas = makeCanvas(W, H);
-  const ctx = canvas.getContext('2d');
-  const cloud = (cx, baseY, s) => {
-    const blocks = [
-      [-30, 4, 60, 7, '#bcd6ee'],
-      [-24, -3, 48, 8, '#e6f2ff'],
-      [-14, -10, 28, 8, '#ffffff'],
-      [2, -8, 24, 8, '#f4faff'],
-      [16, -2, 18, 7, '#e6f2ff'],
-      [-34, 8, 68, 5, '#9fc3e0']
-    ];
-    for (const [bx, by, bw, bh, color] of blocks) {
-      put(ctx, cx + bx * s, baseY + by * s, bw * s, bh * s, color);
-    }
-  };
-  ctx.globalAlpha = 0.9;
-  cloud(48, 34, 1);
-  cloud(140, 24, 1.2);
-  cloud(216, 40, 0.9);
-  ctx.globalAlpha = 1;
-  addTexture(scene, 'clouds', canvas);
 }
 
 function buildStreet(scene) {
@@ -196,8 +142,6 @@ function buildEffects(scene) {
 
 export function buildStageTextures(scene) {
   buildSky(scene);
-  buildSkyline(scene);
-  buildClouds(scene);
   buildStreet(scene);
   buildEffects(scene);
 }

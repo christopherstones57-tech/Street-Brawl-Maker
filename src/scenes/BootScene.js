@@ -1,7 +1,7 @@
 // First scene: prepares the editable character sheets (from the PNG sprite
-// sheets in characters/, with painted fallbacks), the high-resolution houses
-// and props from houses/ and props/, and the rest of the prop library, then
-// hands over to the brawl.
+// sheets in characters/, with painted fallbacks) and the high-resolution
+// houses and props from houses/, props/ and my props/, then opens the blank
+// stage builder canvas to build a game on.
 
 import { ensureCharacterStoreLoaded } from '../art/characterArt.js';
 import { ensureDemoArtLoaded } from '../art/demoArt.js';
@@ -37,8 +37,10 @@ export class BootScene extends Phaser.Scene {
     }
     buildStageTextures(this);
     loadProject();
-    await preloadLayerImages(stageStore.stage.layers, stageStore.stage.weather);
+    await preloadLayerImages(stageStore.stage.layers);
     enableAutoSave();
-    this.scene.start('Brawl');
+    // Open on the stage builder's blank road rather than a prebuilt game: the
+    // app is a canvas to build a brawl on, with Playtest launching it.
+    this.scene.start('StageEditor');
   }
 }

@@ -1,10 +1,10 @@
 // High-quality built-in props loaded straight from the PNG pictures in the
-// houses/ and props/ folders. Pictures keep their original resolution and
-// colours: they are never resized or reduced to a palette. When a picture has
-// an opaque white backdrop, just that backdrop is cleared to transparent so
-// the artwork sits cleanly on the street; every other pixel is left as it is.
-// Each folder's manifest.json lists the pictures to load, so new high-quality
-// pictures can be added without touching the code.
+// houses/, props/ and my props/ folders. Pictures keep their original
+// resolution and colours: they are never resized or reduced to a palette.
+// When a picture has an opaque white backdrop, just that backdrop is cleared
+// to transparent so the artwork sits cleanly on the street; every other pixel
+// is left as it is. Each folder's manifest.json lists the pictures to load,
+// so new high-quality pictures can be added without touching the code.
 
 const FOLDERS = [
   {
@@ -28,6 +28,22 @@ const FOLDERS = [
     idPrefix: 'prop-png-',
     kind: 'prop',
     fallback: []
+  },
+  {
+    dir: 'my%20props/',
+    manifest: 'my%20props/manifest.json',
+    idPrefix: 'prop-png-',
+    kind: 'prop',
+    fallback: [
+      { file: 'arcade_metal_extension_ladder.png', name: 'METAL LADDER' },
+      { file: 'arcade_red_stepladder.png', name: 'RED STEPLADDER' },
+      { file: 'arcade_red_telephone_box_prop.png', name: 'RED PHONE BOX' },
+      { file: 'arcade_street_bench.png', name: 'STREET BENCH' },
+      { file: 'arcade_tree_autumn_maple.png', name: 'AUTUMN MAPLE' },
+      { file: 'arcade_tree_cherry_blossom.png', name: 'CHERRY BLOSSOM' },
+      { file: 'arcade_tree_evergreen_pine.png', name: 'EVERGREEN PINE' },
+      { file: 'arcade_wooden_ladder.png', name: 'WOODEN LADDER' }
+    ]
   }
 ];
 
