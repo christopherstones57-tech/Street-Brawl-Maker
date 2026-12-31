@@ -1,17 +1,29 @@
 // Imported pictures for the stage's background layers (sky, clouds, skyline).
 // A layer keeps its picture as a data URL in the project save; imported files
-// are scaled down first so they stay a sensible size. Decoded pictures are
-// cached as canvases so the brawl and the stage editor can draw them at once.
+// are scaled down first so they stay a sensible size. PNGs, JPEGs and other
+// still pictures decode to one canvas; animated GIFs decode to a list of
+// frames so backgrounds can move as you play. Decoded pictures are cached so
+// the brawl and the stage editor can draw them at once.
+
+import { decodeGif, dataUrlToBytes } from './gifDecoder.js';
 
 export const LAYER_IMAGE_MAX_W = 800;
 export const LAYER_IMAGE_MAX_H = 400;
 export const LAYER_IMAGE_MAX_CHARS = 1500000;
+export const GIF_MAX_FRAMES = 300;
+export const GIF_MAX_W = 1600;
+export const GIF_MAX_H = 1200;
 
 const decoded = new Map();
 const pending = new Map();
+const gifs = new Map();
 
-/// The decoded canvas for a layer picture, or null while it is still loading.
-/// The optional callback fires once when the picture is ready.
+export function isGifDataUrl(dataUrl) {
+  return typeof dataUrl === 'string' && dataUrl.indexOf('data:image/gif') === 0;
+}
+
+/// The decoded canvas for a still layer picture, or null while it is still
+/// loading. The optional callback fires once when the picture is ready.
 export function getLayerImage(dataUrl, onReady) {
   if (typeof dataUrl !== 'string' || !dataUrl) return null;
   const ready = decoded.get(dataUrl);
@@ -51,8 +63,53 @@ export function getLayerImage(dataUrl, onReady) {
   return null;
 }
 
-/// Decode an image file picked for a layer, scale it down to a sensible size
-/// and return it as a PNG data URL for the layer to keep.
+/// Decode an animated GIF layer picture into its composited frames (cached
+/// for the session). Returns { width, height, frames, delays, total } or null.
+export function getLayerGif(dataUrl) {
+  if (!isGifDataUrl(dataUrl)) return null;
+  const hit = gifs.get(dataUrl);
+  if (hit) return hit;
+  try {
+    const parsed = decodeGif(dataUrlToBytes(dataUrl));
+    if (!parsed) return null;
+    const total = Math.max(
+      1,
+      parsed.delays.reduce((sum, d) => sum + d, 0)
+    );
+    const gif = { ...parsed, total };
+    gifs.set(dataUrl, gif);
+    return gif;
+  } catch {
+    return null;
+  }
+}
+
+/// Which GIF frame is showing at a given time in milliseconds.
+export function gifFrameIndex(gif, timeMs) {
+  if (!gif || gif.frames.length <= 1) return 0;
+  let t = ((timeMs % gif.total) + gif.total) % gif.total;
+  for (let i = 0; i < gif.frames.length; i++) {
+    if (t < gif.delays[i]) return i;
+    t -= gif.delays[i];
+  }
+  return gif.frames.length - 1;
+}
+
+/// The canvas to draw for a layer picture at a given time: the right GIF
+/// frame for an animation, or the decoded still picture.
+export function layerFrameCanvas(dataUrl, timeMs, onReady) {
+  if (!dataUrl) return null;
+  if (isGifDataUrl(dataUrl)) {
+    const gif = getLayerGif(dataUrl);
+    if (!gif) return null;
+    return gif.frames[gifFrameIndex(gif, timeMs)];
+  }
+  return getLayerImage(dataUrl, onReady);
+}
+
+/// Decode an image or animated GIF file picked for a layer, scale still
+/// pictures down to a sensible size and return it as a data URL for the
+/// layer to keep.
 export function importLayerImageFile(file) {
   return new Promise((resolve) => {
     if (!file) {
@@ -62,6 +119,37 @@ export function importLayerImageFile(file) {
     const reader = new FileReader();
     reader.onerror = () => resolve({ ok: false, error: 'Could not read that file.' });
     reader.onload = () => {
+      const dataUrl = String(reader.result || '');
+      if (dataUrl.indexOf('data:image/gif') === 0) {
+        if (dataUrl.length > LAYER_IMAGE_MAX_CHARS) {
+          resolve({ ok: false, error: 'That GIF is too big to import.' });
+          return;
+        }
+        try {
+          const parsed = decodeGif(dataUrlToBytes(dataUrl));
+          if (!parsed) {
+            resolve({ ok: false, error: 'Could not read that GIF.' });
+            return;
+          }
+          if (
+            parsed.width > GIF_MAX_W ||
+            parsed.height > GIF_MAX_H ||
+            parsed.frames.length > GIF_MAX_FRAMES
+          ) {
+            resolve({ ok: false, error: 'That GIF is too big to import.' });
+            return;
+          }
+          const total = Math.max(
+            1,
+            parsed.delays.reduce((sum, d) => sum + d, 0)
+          );
+          gifs.set(dataUrl, { ...parsed, total });
+          resolve({ ok: true, dataUrl, animated: parsed.frames.length > 1 });
+        } catch {
+          resolve({ ok: false, error: 'Could not read that GIF.' });
+        }
+        return;
+      }
       const img = new Image();
       img.onerror = () => resolve({ ok: false, error: 'Could not read that picture.' });
       img.onload = () => {
@@ -81,15 +169,15 @@ export function importLayerImageFile(file) {
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(img, 0, 0, w, h);
-        const dataUrl = canvas.toDataURL('image/png');
-        if (dataUrl.length > LAYER_IMAGE_MAX_CHARS) {
+        const stillUrl = canvas.toDataURL('image/png');
+        if (stillUrl.length > LAYER_IMAGE_MAX_CHARS) {
           resolve({ ok: false, error: 'That picture is too detailed to import.' });
           return;
         }
-        decoded.set(dataUrl, canvas);
-        resolve({ ok: true, dataUrl });
+        decoded.set(stillUrl, canvas);
+        resolve({ ok: true, dataUrl: stillUrl });
       };
-      img.src = reader.result;
+      img.src = dataUrl;
     };
     reader.readAsDataURL(file);
   });
@@ -105,6 +193,11 @@ export function preloadLayerImages(layers) {
       .map(
         (layer) =>
           new Promise((resolve) => {
+            if (isGifDataUrl(layer.image)) {
+              getLayerGif(layer.image);
+              resolve();
+              return;
+            }
             const ready = getLayerImage(layer.image, () => resolve());
             if (ready) resolve();
           })

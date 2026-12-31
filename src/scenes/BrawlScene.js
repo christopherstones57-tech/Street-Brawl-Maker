@@ -32,7 +32,7 @@ import { enemyProfile } from '../characters/roster.js';
 import { propStore } from '../props/propStore.js';
 import { propTextureKey, refreshPropTextures } from '../props/propRenderer.js';
 import { stageStore, obstacleFootprint } from '../stage/stageStore.js';
-import { getLayerImage } from '../stage/layerImages.js';
+import { getLayerImage, getLayerGif, gifFrameIndex } from '../stage/layerImages.js';
 import { weatherDef } from '../stage/weatherFx.js';
 import { readGamepad } from '../gamepad.js';
 import { startMusic, setMusicPaused } from '../audio/music.js';
@@ -235,15 +235,30 @@ export class BrawlScene extends Phaser.Scene {
     this.obstacleGroup = this.physics.add.staticGroup();
 
     // Background layers with their own parallax speeds and depths. A layer
-    // can draw an imported picture instead of the built-in sky, clouds or
-    // skyline art.
+    // can draw an imported picture — a still PNG or an animated GIF — instead
+    // of the built-in sky, clouds or skyline art.
     const layers = [...(stage.layers || [])].sort((a, b) => a.depth - b.depth);
     for (const layer of layers) {
       const depth = layer.depth;
       const scale = Number.isFinite(layer.scale) ? layer.scale : 1;
-      const picture = layer.image ? getLayerImage(layer.image) : null;
+      const gif = layer.image ? getLayerGif(layer.image) : null;
+      const picture = !gif && layer.image ? getLayerImage(layer.image) : null;
       let key = layer.kind === 'sky' ? 'sky-grad' : layer.kind;
-      if (picture) {
+      let gifState = null;
+      if (gif) {
+        // An animated background: one canvas texture whose picture is swapped
+        // for the GIF's current frame as the clock runs.
+        key = `layer-gif-${layer.id}-${layer.image.length}`;
+        if (this.textures.exists(key)) this.textures.remove(key);
+        const canvas = document.createElement('canvas');
+        canvas.width = gif.width;
+        canvas.height = gif.height;
+        const gifCtx = canvas.getContext('2d');
+        const tex = this.textures.addCanvas(key, canvas);
+        gifCtx.drawImage(gif.frames[0], 0, 0);
+        if (tex && tex.refresh) tex.refresh();
+        gifState = { gif, canvas, ctx: gifCtx, tex, frame: 0, start: this.time.now };
+      } else if (picture) {
         key = `layer-img-${layer.id}-${layer.image.length}`;
         if (!this.textures.exists(key)) this.textures.addCanvas(key, picture);
       }
@@ -252,10 +267,12 @@ export class BrawlScene extends Phaser.Scene {
           .image(0, 0, key)
           .setOrigin(0, 0)
           .setDepth(depth);
-        this.parallaxLayers.push({ kind: 'sky', layer, sprite });
+        this.parallaxLayers.push({ kind: 'sky', layer, sprite, gifState });
       } else if (layer.kind === 'clouds' || layer.kind === 'skyline') {
         let naturalH;
-        if (picture) {
+        if (gif) {
+          naturalH = gif.height || 64;
+        } else if (picture) {
           naturalH = picture.height || 64;
         } else {
           const source = this.textures.get(key).getSourceImage();
@@ -272,7 +289,8 @@ export class BrawlScene extends Phaser.Scene {
           layer,
           sprite,
           naturalH,
-          scale
+          scale,
+          gifState
         });
       }
     }
@@ -354,6 +372,17 @@ export class BrawlScene extends Phaser.Scene {
     this.cloudDrift += delta * 0.02 * def.cloudSpeed;
     for (const item of this.parallaxLayers) {
       if (!item.sprite) continue;
+      if (item.gifState) {
+        // Animated GIF layer: swap the canvas texture to the current frame.
+        const state = item.gifState;
+        const idx = gifFrameIndex(state.gif, time - state.start);
+        if (idx !== state.frame) {
+          state.frame = idx;
+          state.ctx.clearRect(0, 0, state.canvas.width, state.canvas.height);
+          state.ctx.drawImage(state.gif.frames[idx], 0, 0);
+          if (state.tex && state.tex.refresh) state.tex.refresh();
+        }
+      }
       if (item.kind === 'sky') {
         item.sprite.setPosition(view.x - 8, view.y - 8);
         item.sprite.setDisplaySize(view.width + 16, view.height + 16);

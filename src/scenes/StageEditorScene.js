@@ -30,7 +30,7 @@ import {
   defaultDepthForProp
 } from '../stage/stageStore.js';
 import { WEATHER_ORDER, weatherDef, drawWeather } from '../stage/weatherFx.js';
-import { getLayerImage, importLayerImageFile } from '../stage/layerImages.js';
+import { layerFrameCanvas, isGifDataUrl, importLayerImageFile } from '../stage/layerImages.js';
 import { buildPropData } from '../props/imageImport.js';
 import { saveProject } from '../project/projectStore.js';
 import { playSfx } from '../audio/sfx.js';
@@ -1017,7 +1017,9 @@ export class StageEditorScene extends Phaser.Scene {
         y,
         cw,
         rowH - 3,
-        `${def.name}   P ${layer.parallax.toFixed(2)}   D ${Math.round(layer.depth)}${layer.image ? '   IMG' : ''}`,
+        `${def.name}   P ${layer.parallax.toFixed(2)}   D ${Math.round(layer.depth)}${
+          layer.image ? (isGifDataUrl(layer.image) ? '   GIF' : '   IMG') : ''
+        }`,
         () => this.selectLayer(layer.id),
         9,
         this.panelContent,
@@ -1039,7 +1041,9 @@ export class StageEditorScene extends Phaser.Scene {
       this.makeText(
         cx,
         ctrlY,
-        `${def.name}  PARALLAX ${layer.parallax.toFixed(2)}  DEPTH ${Math.round(layer.depth)}${layer.image ? '  IMG' : ''}`,
+        `${def.name}  PARALLAX ${layer.parallax.toFixed(2)}  DEPTH ${Math.round(layer.depth)}${
+          layer.image ? (isGifDataUrl(layer.image) ? '  GIF' : '  IMG') : ''
+        }`,
         { fontStyle: 'bold', fontSize: '9px', color: '#e5e7eb' },
         this.panelContent
       ).setOrigin(0, 0);
@@ -1060,7 +1064,7 @@ export class StageEditorScene extends Phaser.Scene {
         by2,
         iw,
         bh,
-        layer.image ? 'CHANGE PNG' : 'IMPORT PNG',
+        layer.image ? 'CHANGE PNG/GIF' : 'IMPORT PNG/GIF',
         () => this.importLayerPng(),
         9,
         this.panelContent,
@@ -1084,8 +1088,9 @@ export class StageEditorScene extends Phaser.Scene {
     }
   }
 
-  /// Import a PNG as the selected layer's picture: houses, clouds, sky,
-  /// skyline — anything painted behind the street.
+  /// Import a PNG, GIF or other picture as the selected layer's graphic:
+  /// houses, clouds, sky, skyline — anything painted behind the street.
+  /// Animated GIFs play in the editor and in the brawl.
   importLayerPng() {
     const layerId = this.selectedLayerId;
     if (!layerId) return;
@@ -1094,7 +1099,7 @@ export class StageEditorScene extends Phaser.Scene {
     }
     const input = document.createElement('input');
     input.type = 'file';
-    input.accept = 'image/png,image/*,.png';
+    input.accept = 'image/png,image/gif,image/*,.png,.gif';
     input.style.position = 'fixed';
     input.style.left = '-9999px';
     input.style.top = '0';
@@ -1715,7 +1720,7 @@ export class StageEditorScene extends Phaser.Scene {
       } else if (d.type === 'layer') {
         const layer = d.item;
         const picture = layer.image
-          ? getLayerImage(layer.image, () => {
+          ? layerFrameCanvas(layer.image, time, () => {
               this.viewDirty = true;
             })
           : null;
@@ -1988,7 +1993,9 @@ export class StageEditorScene extends Phaser.Scene {
     const stage = stageStore.stage;
     const animated =
       stage.weather !== 'clear' ||
-      (stage.layers || []).some((l) => l.kind === 'clouds');
+      (stage.layers || []).some(
+        (l) => l.kind === 'clouds' || (l.image && isGifDataUrl(l.image))
+      );
     if (this.viewDirty || (animated && time - this.lastDraw >= 80)) {
       this.viewDirty = false;
       this.lastDraw = time;
