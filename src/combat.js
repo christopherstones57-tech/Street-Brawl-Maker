@@ -130,6 +130,28 @@ export const BREAKABLE = {
   starScore: 300
 };
 
+// Boss special attacks: every so often a boss winds up with a flashing
+// telegraph, then either dashes fast across the lane or slams the ground to
+// send a shockwave out along the street that has to be jumped over.
+export const BOSS_SPECIAL = {
+  windupMs: 950,
+  triggerRangeX: 430,
+  firstMin: 2600,
+  firstMax: 4200,
+  cooldownMin: 5200,
+  cooldownMax: 7600,
+  dashSpeed: 600,
+  dashMs: 820,
+  dashHitRangeX: 46,
+  dashDamageMul: 1.15,
+  slamDamageMul: 1.3,
+  slamRecoverMs: 380,
+  shockwaveSpeed: 440,
+  shockwaveRange: 470,
+  shockwaveHalfW: 18,
+  laneTolerance: 24
+};
+
 // Combo counter: hits chained inside the window keep the counter rising, and
 // chains of three or more earn a small extra score bonus per hit.
 export const COMBO = {

@@ -5,6 +5,7 @@
 
 import {
   ATTACKS,
+  BOSS_SPECIAL,
   BREAKABLE,
   COMBO,
   DAWDLE,
@@ -84,6 +85,42 @@ function ensurePickupTextures(scene) {
   }
 }
 
+/// Shockwave texture for boss ground slams: a jagged crest of golden fire
+/// that travels out along the street and has to be jumped over.
+function ensureBossTextures(scene) {
+  if (scene.textures.exists('boss-shockwave')) return;
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 40;
+  const ctx = canvas.getContext('2d');
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(4, 36);
+  for (let i = 0; i <= 8; i++) {
+    const x = 4 + i * 7;
+    const y = i % 2 === 0 ? 30 : 8 + (i % 4 === 0 ? 6 : 0);
+    ctx.lineTo(x, y);
+  }
+  ctx.lineTo(60, 36);
+  ctx.closePath();
+  ctx.fillStyle = '#ff9f1c';
+  ctx.fill();
+  ctx.strokeStyle = '#ffe066';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(14, 32);
+  for (let i = 0; i <= 4; i++) {
+    const x = 14 + i * 9;
+    const y = i % 2 === 0 ? 26 : 16;
+    ctx.lineTo(x, y);
+  }
+  ctx.strokeStyle = '#fff7cc';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  scene.textures.addCanvas('boss-shockwave', canvas);
+}
+
 export class BrawlScene extends Phaser.Scene {
   constructor() {
     super('Brawl');
@@ -118,6 +155,8 @@ export class BrawlScene extends Phaser.Scene {
     this.moveOnNotice = false;
     this.highScore = getHighScore();
     this.newHighScore = false;
+    this.runTimeMs = 0;
+    this.propsSmashed = 0;
     this.runToken = 0;
     this.enemies = [];
     this.ignoreActionsUntil = 0;
@@ -236,6 +275,7 @@ export class BrawlScene extends Phaser.Scene {
     // Placed street props and solid obstacles, rendered by depth.
     this.breakables = [];
     this.pickups = [];
+    this.shockwaves = [];
     const props = [...(stage.props || [])].sort((a, b) => a.depth - b.depth);
     for (const item of props) {
       const prop = propStore.get(item.propId);
@@ -477,12 +517,15 @@ export class BrawlScene extends Phaser.Scene {
     this.moveOnNotice = false;
     this.highScore = getHighScore();
     this.newHighScore = false;
+    this.runTimeMs = 0;
+    this.propsSmashed = 0;
     this.waveIndex = 0;
     this.spawnQueue = [];
     this.phase = 'playing';
     this.paused = false;
     this.ignoreActionsUntil = this.time.now + 200;
     this.resetBreakables();
+    this.clearShockwaves();
 
     this.physics.world.resume();
     const start = this.stage.start || { x: 220, y: GROUND_Y };
@@ -527,8 +570,18 @@ export class BrawlScene extends Phaser.Scene {
     this.highScore = best.highScore;
     this.newHighScore = best.isNewBest;
 
-    this.events.emit('state');
-    this.emitHud();
+    const result = {
+      won: phase === 'won',
+      score: Math.max(0, Math.floor(this.score)),
+      highScore: Math.max(0, Math.floor(this.highScore)),
+      newRecord: Boolean(this.newHighScore),
+      enemies: Math.max(0, Math.floor(this.killed)),
+      props: Math.max(0, Math.floor(this.propsSmashed)),
+      timeMs: Math.max(0, Math.round(this.runTimeMs))
+    };
+
+    this.scene.stop('Hud');
+    this.scene.start('Results', result);
   }
 
   scheduleSpawns(delay) {
@@ -778,6 +831,7 @@ export class BrawlScene extends Phaser.Scene {
 
     const intent = this.intent;
     this.pollKeyboard();
+    this.runTimeMs += delta;
 
     if (pad) {
       if (pad.jump && !this.padPrev.jump) intent.jump = true;
@@ -827,6 +881,7 @@ export class BrawlScene extends Phaser.Scene {
     this.updateThrows(time, delta);
     this.resolveAttacks(time);
     this.updatePickups();
+    this.updateShockwaves(time, delta);
   }
 
   /// With no enemies left the player is expected to move on along the street.
@@ -917,6 +972,7 @@ export class BrawlScene extends Phaser.Scene {
   breakProp(entry) {
     entry.broken = true;
     entry.health = 0;
+    this.propsSmashed += 1;
     entry.sprite.setVisible(false);
     if (entry.zone && entry.zone.body) entry.zone.body.enable = false;
     if (entry.footprint) {
@@ -1233,28 +1289,148 @@ export class BrawlScene extends Phaser.Scene {
       if (!boxesOverlap(enemyAttack.box, hurtBox(this.player))) continue;
 
       enemyAttack.hitSet.add(this.player);
-      const hit = this.player.takeHit(
-        enemyAttack.def.damage,
+      const hit = this.applyEnemyHit(
         enemy.x,
+        enemy.facing,
+        enemyAttack.def.damage,
         enemyAttack.def.knockback,
         enemyAttack.def.stun,
         time
       );
-      if (!hit) continue;
+      if (hit && this.player.state === 'dead') break;
+    }
 
-      playSfx(this.player.state === 'dead' ? 'ko' : 'hit');
-      this.spawnHit(
-        this.player.x - enemy.facing * 6,
-        this.player.y - 64,
-        true
-      );
-      haptic('impact');
-      this.emitHud();
-      if (this.player.state === 'dead') {
-        this.handlePlayerKO(time);
-        break;
+    // A boss dashing across the lane hurts the player if they are in its path.
+    if (this.player.state !== 'dead') {
+      for (const enemy of this.enemies) {
+        if (enemy.state !== 'specialDash' || enemy.dashHit) continue;
+        if (!this.player.grounded) continue;
+        if (Math.abs(enemy.groundY - this.player.groundY) > BOSS_SPECIAL.laneTolerance) {
+          continue;
+        }
+        const reach = BOSS_SPECIAL.dashHitRangeX * (enemy.depthScale || 1);
+        if (Math.abs(enemy.x - this.player.x) > reach) continue;
+        enemy.dashHit = true;
+        const damage = Math.max(
+          1,
+          Math.round(
+            ATTACKS.enemyPunch.damage *
+              ((enemy.profile && enemy.profile.damageMul) || 1) *
+              BOSS_SPECIAL.dashDamageMul
+          )
+        );
+        this.applyEnemyHit(enemy.x, enemy.facing, damage, 320, 380, time);
+        if (this.player.state === 'dead') break;
       }
     }
+  }
+
+  /// Land an enemy or boss hit on the player: damage, sound, spark, haptic
+  /// and the knockout flow when the player's health runs out.
+  applyEnemyHit(sourceX, facing, damage, knockback, stun, time) {
+    if (!this.player || this.player.state === 'dead') return false;
+    const hit = this.player.takeHit(damage, sourceX, knockback, stun, time);
+    if (!hit) return false;
+    playSfx(this.player.state === 'dead' ? 'ko' : 'hit');
+    this.spawnHit(this.player.x - (facing || 1) * 6, this.player.y - 64, true);
+    haptic('impact');
+    this.emitHud();
+    if (this.player.state === 'dead') this.handlePlayerKO(time);
+    return true;
+  }
+
+  /// A boss has slammed the ground: send a shockwave out along the street in
+  /// both directions on the boss's lane. It has to be jumped over.
+  spawnBossShockwave(boss) {
+    if (!boss || !this.player) return;
+    ensureBossTextures(this);
+    const y = boss.groundY;
+    const damage = Math.max(
+      1,
+      Math.round(
+        ATTACKS.enemyPunch.damage *
+          ((boss.profile && boss.profile.damageMul) || 1) *
+          BOSS_SPECIAL.slamDamageMul
+      )
+    );
+    const knockback = 280 * ((boss.profile && boss.profile.knockbackMul) || 1);
+    for (const dir of [-1, 1]) {
+      const x = Phaser.Math.Clamp(boss.x + dir * 30, 26, STAGE_WIDTH - 26);
+      const sprite = this.add
+        .image(x, y + 2, 'boss-shockwave')
+        .setOrigin(0.5, 0.85)
+        .setFlipX(dir < 0)
+        .setDepth(44)
+        .setBlendMode(Phaser.BlendModes.ADD);
+      this.tweens.add({
+        targets: sprite,
+        scaleY: { from: 0.75, to: 1.2 },
+        duration: 130,
+        yoyo: true,
+        repeat: -1,
+        ease: 'Sine.easeInOut'
+      });
+      this.shockwaves.push({
+        x,
+        y,
+        dir,
+        startX: x,
+        range: BOSS_SPECIAL.shockwaveRange,
+        speed: BOSS_SPECIAL.shockwaveSpeed,
+        damage,
+        knockback,
+        stun: 360,
+        sourceX: boss.x,
+        sourceFacing: boss.facing,
+        hit: false,
+        sprite
+      });
+    }
+    haptic('impact');
+  }
+
+  updateShockwaves(time, delta) {
+    if (!this.shockwaves || this.shockwaves.length === 0) return;
+    for (let i = this.shockwaves.length - 1; i >= 0; i--) {
+      const wave = this.shockwaves[i];
+      wave.x += wave.dir * wave.speed * (delta / 1000);
+      if (wave.sprite && !wave.sprite.isDestroyed) wave.sprite.setX(wave.x);
+      if (this.player && this.player.state !== 'dead' && !wave.hit) {
+        if (
+          this.player.grounded &&
+          Math.abs(this.player.groundY - wave.y) <= BOSS_SPECIAL.laneTolerance &&
+          Math.abs(this.player.x - wave.x) <= BOSS_SPECIAL.shockwaveHalfW + 12
+        ) {
+          wave.hit = true;
+          this.applyEnemyHit(
+            wave.sourceX,
+            wave.sourceFacing,
+            wave.damage,
+            wave.knockback,
+            wave.stun,
+            time
+          );
+        }
+      }
+      const travelled = Math.abs(wave.x - wave.startX);
+      if (travelled >= wave.range || wave.x <= 18 || wave.x >= STAGE_WIDTH - 18) {
+        if (wave.sprite && !wave.sprite.isDestroyed) {
+          this.tweens.killTweensOf(wave.sprite);
+          wave.sprite.destroy();
+        }
+        this.shockwaves.splice(i, 1);
+      }
+    }
+  }
+
+  clearShockwaves() {
+    for (const wave of this.shockwaves || []) {
+      if (wave.sprite && !wave.sprite.isDestroyed) {
+        this.tweens.killTweensOf(wave.sprite);
+        wave.sprite.destroy();
+      }
+    }
+    this.shockwaves = [];
   }
 
   addScore(points, x, y, big) {

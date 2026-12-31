@@ -9,6 +9,7 @@ import {
   ATTACKS,
   ENEMY,
   THROW,
+  BOSS_SPECIAL,
   STAGE_WIDTH,
   LANE_MIN_Y,
   LANE_MAX_Y,
@@ -61,6 +62,17 @@ export class Enemy extends Fighter {
     this.throwHitSet = new Set();
     this.downDuration = 850;
     this.flankSide = 0;
+    this.specialMoves = this.isBoss
+      ? Array.isArray(profile.specialMoves) && profile.specialMoves.length > 0
+        ? profile.specialMoves
+        : ['slam']
+      : [];
+    this.specialIndex = 0;
+    this.specialMove = null;
+    this.specialCooldownUntil = 0;
+    this.specialArmed = false;
+    this.dashDir = 1;
+    this.dashHit = false;
 
     const base = ATTACKS.enemyPunch;
     const durMul = profile.attackDurationMul || 1;
@@ -296,6 +308,99 @@ export class Enemy extends Fighter {
     if (this.scene.onEnemyWindup) this.scene.onEnemyWindup(this);
   }
 
+  /// True while this boss is winding up a special move: the HUD shows its
+  /// warning mark on the boss health bar for as long as this is true.
+  isChargingSpecial() {
+    return this.state === 'specialWindup';
+  }
+
+  /// Begin a boss special: a flashing wind-up first, then the next move in
+  /// the boss's fixed pattern (a dash across the lane or a ground slam).
+  startBossSpecial(player, time) {
+    if (!this.specialMoves || this.specialMoves.length === 0) return;
+    this.specialMove = this.specialMoves[this.specialIndex % this.specialMoves.length];
+    this.specialIndex += 1;
+    this.state = 'specialWindup';
+    this.stateTime = 0;
+    this.setVelocityX(0);
+    if (player) this.setFacing(player.x >= this.x ? 1 : -1);
+    this.specialCooldownUntil =
+      time + Phaser.Math.Between(BOSS_SPECIAL.cooldownMin, BOSS_SPECIAL.cooldownMax);
+    this.playFrame(this.animSet.windup[0]);
+    playSfx('bossCharge');
+  }
+
+  updateSpecialWindup(time, delta, player) {
+    this.setVelocityX(0);
+    this.setTint(Math.floor(this.stateTime / 90) % 2 === 0 ? 0xfde047 : 0xffffff);
+    this.playFrame(this.animSet.windup[0]);
+    if (!player || player.state === 'dead') {
+      this.clearTint();
+      this.state = 'chase';
+      this.stateTime = 0;
+      return;
+    }
+    if (this.stateTime < BOSS_SPECIAL.windupMs) return;
+    this.clearTint();
+    if (this.specialMove === 'dash') this.startBossDash(player);
+    else this.startBossSlam(player);
+  }
+
+  startBossDash(player) {
+    this.state = 'specialDash';
+    this.stateTime = 0;
+    this.dashDir = player && player.x < this.x ? -1 : 1;
+    this.dashHit = false;
+    this.setFacing(this.dashDir);
+    playSfx('bossDash');
+    if (this.scene && this.scene.cameras && this.scene.cameras.main) {
+      this.scene.cameras.main.shake(140, 0.006);
+    }
+  }
+
+  updateSpecialDash(time, delta, player) {
+    this.setVelocityX(this.dashDir * BOSS_SPECIAL.dashSpeed);
+    this.playLoop('run', this.stateTime, 12);
+    const atWall =
+      (this.dashDir < 0 && this.x <= 80) ||
+      (this.dashDir > 0 && this.x >= STAGE_WIDTH - 80);
+    if (
+      this.stateTime >= BOSS_SPECIAL.dashMs ||
+      atWall ||
+      !player ||
+      player.state === 'dead'
+    ) {
+      this.setVelocityX(0);
+      this.dashHit = false;
+      this.state = 'chase';
+      this.stateTime = 0;
+      this.attackCooldownUntil = Math.max(this.attackCooldownUntil, time + 520);
+    }
+  }
+
+  startBossSlam(player) {
+    this.state = 'specialSlam';
+    this.stateTime = 0;
+    this.setVelocityX(0);
+    if (player) this.setFacing(player.x >= this.x ? 1 : -1);
+    this.playFrame(this.animSet.strike[0]);
+    if (this.scene && this.scene.spawnBossShockwave) this.scene.spawnBossShockwave(this);
+    if (this.scene && this.scene.cameras && this.scene.cameras.main) {
+      this.scene.cameras.main.shake(280, 0.014);
+    }
+    playSfx('bossSlam');
+  }
+
+  updateSpecialSlam(time, delta, player) {
+    this.setVelocityX(0);
+    this.playFrame(this.animSet.strike[0]);
+    if (this.stateTime >= BOSS_SPECIAL.slamRecoverMs) {
+      this.state = 'chase';
+      this.stateTime = 0;
+      this.attackCooldownUntil = Math.max(this.attackCooldownUntil, time + 360);
+    }
+  }
+
   canStartAttack() {
     if (this.scene.canEnemyAttack && !this.scene.canEnemyAttack(this)) return false;
     return true;
@@ -377,11 +482,47 @@ export class Enemy extends Fighter {
       return;
     }
 
+    if (this.state === 'specialWindup') {
+      this.updateSpecialWindup(time, delta, player);
+      this.updateShadow();
+      return;
+    }
+
+    if (this.state === 'specialDash') {
+      this.updateSpecialDash(time, delta, player);
+      this.updateShadow();
+      return;
+    }
+
+    if (this.state === 'specialSlam') {
+      this.updateSpecialSlam(time, delta, player);
+      this.updateShadow();
+      return;
+    }
+
     if (!player || player.state === 'dead' || this.scene.phase !== 'playing') {
       this.setVelocityX(0);
       this.playLoop('idle', this.stateTime, 2.2);
       this.updateShadow();
       return;
+    }
+
+    // Bosses charge up a special move every so often: a flashing wind-up,
+    // then a dash across the lane or a ground slam.
+    if (this.isBoss) {
+      if (!this.specialArmed) {
+        this.specialArmed = true;
+        this.specialCooldownUntil =
+          time + Phaser.Math.Between(BOSS_SPECIAL.firstMin, BOSS_SPECIAL.firstMax);
+      } else if (
+        time >= this.specialCooldownUntil &&
+        this.entered &&
+        Math.abs(player.x - this.x) <= BOSS_SPECIAL.triggerRangeX
+      ) {
+        this.startBossSpecial(player, time);
+        this.updateShadow();
+        return;
+      }
     }
 
     const dx = player.x - this.x;

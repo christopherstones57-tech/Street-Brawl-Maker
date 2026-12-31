@@ -9,6 +9,7 @@ import { PropEditorScene } from './scenes/PropEditorScene.js';
 import { StageEditorScene } from './scenes/StageEditorScene.js';
 import { ProjectScene } from './scenes/ProjectScene.js';
 import { ProjectSlotsScene } from './scenes/ProjectSlotsScene.js';
+import { ResultsScene } from './scenes/ResultsScene.js';
 import { themeValue } from './theme.js';
 
 // On window so the running game can be inspected from outside the module graph.
@@ -52,6 +53,7 @@ window.game = new Phaser.Game({
     PropEditorScene,
     StageEditorScene,
     ProjectScene,
-    ProjectSlotsScene
+    ProjectSlotsScene,
+    ResultsScene
   ]
 });

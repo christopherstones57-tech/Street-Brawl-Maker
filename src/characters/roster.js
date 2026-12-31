@@ -80,20 +80,23 @@ export const BUILTIN_BOSSES = [
     maxHealth: 120,
     speed: 82,
     scaleMul: 1.3,
-    damageMul: 1.55
+    damageMul: 1.55,
+    specialMoves: ['slam']
   }),
   bossDef('boss-viper', 'MADAM VIPER', {
     maxHealth: 130,
     speed: 98,
     scaleMul: 1.22,
-    damageMul: 1.62
+    damageMul: 1.62,
+    specialMoves: ['dash']
   }),
   bossDef('boss-ironjaw', 'IRON JAW', {
     maxHealth: 145,
     speed: 80,
     scaleMul: 1.31,
     damageMul: 1.7,
-    knockbackMul: 1.55
+    knockbackMul: 1.55,
+    specialMoves: ['slam']
   }),
   bossDef('boss-wolf', 'NIGHT WOLF', {
     maxHealth: 135,
@@ -101,14 +104,16 @@ export const BUILTIN_BOSSES = [
     scaleMul: 1.24,
     damageMul: 1.75,
     attackCooldownMin: 460,
-    attackCooldownMax: 860
+    attackCooldownMax: 860,
+    specialMoves: ['dash']
   }),
   bossDef('boss-chaos', 'GENERAL CHAOS', {
     maxHealth: 160,
     speed: 86,
     scaleMul: 1.35,
     damageMul: 1.85,
-    knockbackMul: 1.6
+    knockbackMul: 1.6,
+    specialMoves: ['slam', 'dash']
   })
 ];
 
@@ -125,7 +130,8 @@ const BOSS_PUNK_PROFILE = bossDef(BOSS_PUNK_ID, 'BOSS PUNK', {
   knockbackMul: 1.35,
   attackDurationMul: 1.1,
   scaleMul: 1.22,
-  scoreMul: 4
+  scoreMul: 4,
+  specialMoves: ['slam']
 });
 
 export const BUILTIN_ROSTER = [

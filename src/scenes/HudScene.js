@@ -125,6 +125,22 @@ export class HudScene extends Phaser.Scene {
     if (this.moveOnText && this.moveOnText.visible) {
       this.moveOnText.setAlpha(0.55 + 0.45 * Math.abs(Math.sin((time || 0) * 0.008)));
     }
+    if (this.bossWarnText && this.brawl) {
+      const boss =
+        this.brawl.phase === 'playing' && this.brawl.activeBoss
+          ? this.brawl.activeBoss()
+          : null;
+      const warning = Boolean(boss && boss.isChargingSpecial && boss.isChargingSpecial());
+      if (this.bossWarnText.visible !== warning) {
+        this.bossWarnText.setVisible(warning);
+        if (this.bossWarn) this.bossWarn.setVisible(warning);
+      }
+      if (warning) {
+        const alpha = 0.45 + 0.55 * Math.abs(Math.sin((time || 0) * 0.012));
+        this.bossWarnText.setAlpha(alpha);
+        if (this.bossWarn) this.bossWarn.setAlpha(alpha);
+      }
+    }
     const pad = readGamepad();
     if (!pad) {
       this.padPrev = {};
@@ -336,6 +352,22 @@ export class HudScene extends Phaser.Scene {
       .setVisible(false);
     this.bossBarMaxW = bossBarW - 6;
     this.root.add([this.bossBarBack, this.bossBarFill, this.bossNameText]);
+
+    // Warning mark on the boss bar while a boss winds up a special move.
+    this.bossWarn = this.add
+      .rectangle(width - 22, bossNameY, 18, 18, 0x7f1d1d, 0.95)
+      .setStrokeStyle(2, 0xf2c14e, 1)
+      .setVisible(false);
+    this.bossWarnText = this.makeText(width - 22, bossNameY, '!', {
+      fontStyle: 'bold',
+      fontSize: '14px',
+      color: '#fde047',
+      stroke: '#05070d',
+      strokeThickness: 3
+    })
+      .setOrigin(0.5)
+      .setVisible(false);
+    this.root.add([this.bossWarn, this.bossWarnText]);
 
     // Combo counter, shown under the bar while a hit chain is running.
     this.comboText = this.makeText(width / 2, this.comboBaseY, '', {
@@ -935,9 +967,6 @@ export class HudScene extends Phaser.Scene {
     } else if (this.brawl.phase === 'title') {
       overlayVisible = true;
       this.buildTitleOverlay();
-    } else if (this.brawl.phase === 'won' || this.brawl.phase === 'lost') {
-      overlayVisible = true;
-      this.buildEndOverlay(this.brawl.phase);
     }
     this.setRootInteractive(!overlayVisible);
   }
@@ -1067,125 +1096,6 @@ export class HudScene extends Phaser.Scene {
 
     this.buildEditorButtons(top + total - editorH, editorH);
     this.overlay.add([title, sub, hiScore, hint, prompt]);
-    this.tweens.add({
-      targets: prompt,
-      alpha: 0.58,
-      duration: 650,
-      yoyo: true,
-      repeat: -1,
-      ease: 'Sine.easeInOut'
-    });
-  }
-
-  buildEndOverlay(phase) {
-    const { width, height } = this.layout;
-    const won = phase === 'won';
-    this.addDim(0.72);
-
-    const maxByHeight = Math.max(28, Math.floor(height * 0.13));
-    const titleSize = Phaser.Math.Clamp(
-      Math.min(Math.floor(width * 0.1), maxByHeight),
-      28,
-      54
-    );
-    const titleH = titleSize * 1.12;
-    const subH = 18;
-    const scoreBlockH = 92;
-    const promptH = 44;
-    const editorH = 40;
-    const total =
-      titleH + 6 + subH + 16 + scoreBlockH + 18 + promptH + 10 + editorH;
-    const top = Math.max(8, height / 2 - total / 2);
-
-    const title = this.makeText(
-      width / 2,
-      top + titleH / 2,
-      won ? 'BLOCK CLEARED!' : 'KNOCKED OUT!',
-      {
-        fontStyle: 'bold italic',
-        fontSize: `${titleSize}px`,
-        color: won ? '#86efac' : '#fca5a5',
-        stroke: won ? '#14532d' : '#7f1d1d',
-        strokeThickness: Math.max(5, Math.round(titleSize * 0.14)),
-        shadow: { offsetX: 0, offsetY: 5, color: '#05070d', blur: 0, fill: true, stroke: true }
-      }
-    ).setOrigin(0.5);
-
-    const sub = this.makeText(
-      width / 2,
-      top + titleH + 6 + subH / 2,
-      won ? 'The street is yours.' : 'The punks took the block... this time.',
-      {
-        fontSize: '13px',
-        color: '#e5e7eb',
-        stroke: '#05070d',
-        strokeThickness: 3
-      }
-    ).setOrigin(0.5);
-
-    const scoreLabelY = top + titleH + 6 + subH + 16;
-    const scoreLabel = this.makeText(width / 2, scoreLabelY + 10, 'FINAL SCORE', {
-      fontStyle: 'bold',
-      fontSize: '12px',
-      color: '#fca5a5',
-      stroke: '#05070d',
-      strokeThickness: 3
-    }).setOrigin(0.5);
-
-    const scoreValue = this.makeText(
-      width / 2,
-      scoreLabelY + 42,
-      String(this.brawl.score).padStart(6, '0'),
-      {
-        fontStyle: 'bold',
-        fontSize: '36px',
-        color: '#fde047',
-        stroke: '#3b0a0a',
-        strokeThickness: 6
-      }
-    ).setOrigin(0.5);
-
-    const highScore = Math.max(this.brawl.highScore || 0, getHighScore());
-    const newBest = Boolean(this.brawl.newHighScore);
-    const hiText = this.makeText(
-      width / 2,
-      scoreLabelY + 76,
-      newBest
-        ? `NEW BEST!  HI ${String(highScore).padStart(6, '0')}`
-        : `HI ${String(highScore).padStart(6, '0')}`,
-      {
-        fontStyle: 'bold',
-        fontSize: newBest ? '14px' : '13px',
-        color: newBest ? '#86efac' : '#fbbf24',
-        stroke: '#05070d',
-        strokeThickness: 3
-      }
-    ).setOrigin(0.5);
-
-    const promptText = HAS_TOUCH
-      ? won
-        ? 'TAP TO PLAY AGAIN'
-        : 'TAP TO TRY AGAIN'
-      : won
-        ? 'PRESS ENTER OR R TO PLAY AGAIN'
-        : 'PRESS ENTER OR R TO TRY AGAIN';
-
-    const promptY = top + titleH + 6 + subH + 16 + scoreBlockH + 18 + promptH / 2;
-    const prompt = this.makeText(
-      width / 2,
-      promptY,
-      promptText,
-      {
-        fontStyle: 'bold',
-        fontSize: HAS_TOUCH ? '18px' : '16px',
-        color: '#ffffff',
-        backgroundColor: '#d7263d',
-        padding: { x: 16, y: 9 }
-      }
-    ).setOrigin(0.5);
-
-    this.buildEditorButtons(top + total - editorH, editorH);
-    this.overlay.add([title, sub, scoreLabel, scoreValue, hiText, prompt]);
     this.tweens.add({
       targets: prompt,
       alpha: 0.58,

@@ -106,6 +106,20 @@ const SOUNDS = {
     makeTone(ctx, t, 'sawtooth', 180, 900, 0.3, 0.09, 0.02);
     makeNoise(ctx, t + 0.14, 'lowpass', 1800, 150, 0.9, 0.34, 0.3, 0.004);
     makeTone(ctx, t + 0.14, 'sine', 95, 44, 0.28, 0.28, 0.005);
+  },
+  bossCharge(ctx, t) {
+    makeTone(ctx, t, 'sawtooth', 70, 420, 0.55, 0.16, 0.05);
+    makeTone(ctx, t, 'square', 46, 180, 0.6, 0.1, 0.06);
+    makeNoise(ctx, t, 'bandpass', 300, 1900, 1.4, 0.55, 0.1, 0.08);
+  },
+  bossDash(ctx, t) {
+    makeNoise(ctx, t, 'bandpass', 2400, 260, 1.2, 0.36, 0.3, 0.01);
+    makeTone(ctx, t, 'sine', 150, 52, 0.3, 0.26, 0.005);
+  },
+  bossSlam(ctx, t) {
+    makeTone(ctx, t, 'sine', 130, 32, 0.5, 0.48, 0.004);
+    makeNoise(ctx, t, 'lowpass', 1500, 110, 0.8, 0.55, 0.32, 0.004);
+    makeTone(ctx, t, 'square', 62, 28, 0.36, 0.14, 0.005);
   }
 };
 
