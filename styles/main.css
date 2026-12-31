@@ -45,3 +45,12 @@ body {
 #stage canvas {
   display: block;
 }
+
+/* The FreeMilk host appends a "Made with FreeMilk" badge to the end of the
+   page. The game fills the whole screen, so keep that badge hidden. */
+freemilk-badge,
+body > freemilk-badge {
+  display: none !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}

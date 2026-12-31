@@ -110,9 +110,8 @@ export class Enemy extends Fighter {
     this.dashDir = 1;
     this.dashHit = false;
 
-    const base = ATTACKS.enemyPunch;
     const durMul = profile.attackDurationMul || 1;
-    this.attackDef = {
+    const buildAttack = (base) => ({
       ...base,
       damage: Math.max(1, Math.round(base.damage * profile.damageMul)),
       knockback: base.knockback * profile.knockbackMul,
@@ -120,7 +119,16 @@ export class Enemy extends Fighter {
       duration: base.duration * durMul,
       activeStart: base.activeStart * durMul,
       activeEnd: base.activeEnd * durMul
+    });
+    // The three basic attacks an enemy can swing, picked when its attack turn
+    // comes: punch, kick or flying kick (20% each).
+    this.attackDefs = {
+      punch: buildAttack(ATTACKS.enemyPunch),
+      kick: buildAttack(ATTACKS.enemyKick),
+      flyingKick: buildAttack(ATTACKS.enemyFlyingKick)
     };
+    this.attackKind = 'punch';
+    this.attackDef = this.attackDefs.punch;
   }
 
   /// Start being held by the player: the enemy stops acting and is posed by
@@ -353,15 +361,61 @@ export class Enemy extends Fighter {
     }
   }
 
-  startAttack(player) {
+  startAttack(player, kind = 'punch') {
+    const key = this.attackDefs[kind] ? kind : 'punch';
+    this.attackKind = key;
+    this.attackDef = this.attackDefs[key];
     this.state = 'attack';
     this.stateTime = 0;
     this.hitSet.clear();
     this.setVelocityX(0);
     if (player) this.setFacing(player.x >= this.x ? 1 : -1);
-    this.playFrame(this.animSet.windup[0]);
-    playSfx('punch');
+    this.playFrame(this.attackFrames(this.attackDef)[0]);
+    playSfx(key === 'kick' ? 'kick' : key === 'flyingKick' ? 'flyingKick' : 'punch');
     if (this.scene.onEnemyWindup) this.scene.onEnemyWindup(this);
+  }
+
+  attackFrames(def) {
+    const frames = def && this.animSet[def.anim];
+    return frames && frames.length > 0 ? frames : this.animSet.punch;
+  }
+
+  /// Step back for a moment instead of swinging.
+  startDodge(player, time) {
+    const duration = Phaser.Math.Between(360, 520);
+    this.nextDodgeAt = time + Phaser.Math.Between(700, 1300);
+    this.beginRetreat(time, player, duration, 1.4);
+    this.attackCooldownUntil = Math.max(this.attackCooldownUntil, time + duration + 220);
+  }
+
+  /// True when this enemy can unleash its special move right now: the
+  /// cooldown has run out and the player is grounded and not in an
+  /// invulnerable special (both moves hit grounded fighters).
+  specialReady(player, time) {
+    if (!this.specialMoves || this.specialMoves.length === 0) return false;
+    if (time < this.specialCooldownUntil) return false;
+    if (!player || player.state === 'dead' || !player.grounded || player.state === 'special') {
+      return false;
+    }
+    return true;
+  }
+
+  /// What the enemy does when its attack turn comes: a punch, kick or flying
+  /// kick 20% of the time each; the remaining 40% it either dodges back or,
+  /// when its special is charged, uses its special attack.
+  beginAttackTurn(player, time, alone = false, beaten = false) {
+    const roll = Math.random();
+    if (roll < 0.2) {
+      this.startAttack(player, 'punch');
+    } else if (roll < 0.4) {
+      this.startAttack(player, 'kick');
+    } else if (roll < 0.6) {
+      this.startAttack(player, 'flyingKick');
+    } else if (roll < 0.8 || !this.specialReady(player, time)) {
+      this.startDodge(player, time);
+    } else {
+      this.startSpecial(player, time, beaten, alone);
+    }
   }
 
   /// True while this fighter is the only baddie left on the street: no other
@@ -580,10 +634,16 @@ export class Enemy extends Fighter {
 
     if (this.state === 'attack') {
       const def = this.attackDef;
-      this.setVelocityX(0);
-      this.playFrame(
-        this.stateTime < def.activeStart ? this.animSet.windup[0] : this.animSet.strike[0]
-      );
+      const frames = this.attackFrames(def);
+      const idx = this.stateTime < def.activeStart ? 0 : Math.min(frames.length - 1, 1);
+      this.playFrame(frames[idx]);
+      // Kicks and flying kicks step into the blow; a flying kick lunges
+      // forward until it connects or its active window closes.
+      const lunging =
+        this.attackKind !== 'punch' &&
+        this.hitSet.size === 0 &&
+        this.stateTime < def.activeEnd;
+      this.setVelocityX(lunging ? this.facing * (def.lunge || 0) : 0);
       if (this.stateTime >= def.duration) {
         this.state = 'chase';
         this.stateTime = 0;
@@ -632,18 +692,15 @@ export class Enemy extends Fighter {
       return;
     }
 
-    // Enemies charge up a special move every so often: a flashing wind-up,
-    // then a dash across the lane or a ground slam. A boss left without any
-    // other baddies gets restless, any enemy that is getting beaten easily
-    // gets desperate, and the more they have learnt about the player's
-    // repeated moves the more often and more reliably they fire a special:
-    // they wait until the player is on the ground (both moves hit grounded
-    // fighters) and not in an invulnerable special.
+    // Special move cooldown: a boss left without any other baddies gets
+    // restless, any enemy that is getting beaten easily gets desperate, and
+    // the more they have learnt about the player's repeated moves the sooner
+    // their special is charged again. The special itself is used on an attack
+    // turn (see beginAttackTurn) instead of a basic attack.
     const alone = this.isBoss && this.aloneInWave();
     const beaten = this.beingBeatenBy(player, time);
     if (this.specialMoves.length > 0) {
       const cfg = this.specialTuning();
-      const read = readSkill();
       const learnedMul = specialCooldownMul();
       if (!this.specialArmed) {
         this.specialArmed = true;
@@ -672,24 +729,6 @@ export class Enemy extends Fighter {
               Math.max(900, Math.round(soonMax))
             );
         }
-      }
-      const baseRange = beaten
-        ? cfg.beatenTriggerRangeX
-        : alone
-          ? cfg.aloneTriggerRangeX
-          : cfg.triggerRangeX;
-      // Reading the player widens the range they will start a special from.
-      const range = baseRange * (1 + 0.35 * read);
-      if (
-        time >= this.specialCooldownUntil &&
-        this.entered &&
-        player.grounded &&
-        player.state !== 'special' &&
-        Math.abs(player.x - this.x) <= range
-      ) {
-        this.startSpecial(player, time, beaten, alone);
-        this.updateShadow();
-        return;
       }
     }
 
@@ -889,7 +928,7 @@ export class Enemy extends Fighter {
       this.setVelocityX(vx);
       if (canSwingNow) {
         this.setVelocityX(0);
-        this.startAttack(player);
+        this.beginAttackTurn(player, time, alone, beaten);
       } else if (Math.abs(vx) > 1 || movedY) {
         this.playLoop('run', this.stateTime, 8.5);
       } else {
@@ -900,7 +939,7 @@ export class Enemy extends Fighter {
     }
     this.setVelocityX(0);
     if (canSwingNow) {
-      this.startAttack(player);
+      this.beginAttackTurn(player, time, false, beaten);
     } else {
       this.playLoop('idle', this.stateTime, 2.2);
     }
@@ -911,7 +950,7 @@ export class Enemy extends Fighter {
     if (this.state !== 'attack') return null;
     const def = this.attackDef;
     if (this.stateTime < def.activeStart || this.stateTime > def.activeEnd) return null;
-    return { def, box: attackBox(this, 'punch'), hitSet: this.hitSet };
+    return { def, box: attackBox(this, this.attackKind || 'punch'), hitSet: this.hitSet };
   }
 
   takeHit(def, attacker) {

@@ -99,13 +99,33 @@ export const ATTACKS = {
     score: 150
   },
   enemyPunch: {
-    anim: 'strike',
+    anim: 'punch',
     duration: 620,
     activeStart: 255,
     activeEnd: 375,
     damage: 8,
     knockback: 200,
     stun: 330
+  },
+  enemyKick: {
+    anim: 'kick',
+    duration: 700,
+    activeStart: 280,
+    activeEnd: 440,
+    damage: 12,
+    knockback: 300,
+    stun: 380,
+    lunge: 70
+  },
+  enemyFlyingKick: {
+    anim: 'flyingKick',
+    duration: 760,
+    activeStart: 230,
+    activeEnd: 470,
+    damage: 16,
+    knockback: 360,
+    stun: 420,
+    lunge: 230
   }
 };
 
@@ -274,7 +294,7 @@ function placeBox(fighter, rect) {
 
 function attackKeyForFighter(fighter) {
   if (fighter.team === 'enemy' || fighter.kind === 'enemy') {
-    return fighter.state === 'attack' ? 'punch' : null;
+    return fighter.state === 'attack' ? fighter.attackKind || 'punch' : null;
   }
   if (
     fighter.state === 'punch' ||

@@ -568,8 +568,9 @@ export const characterStore = {
     const char = makeCharacter(id, data.name || `CUSTOM ${n}`, {
       pixels: data.pixels,
       palette: data.palette,
-      frameCount: data.frameCount
-    }, 'enemy');
+      frameCount: data.frameCount,
+      shapes: data.shapes
+    }, data.role === 'boss' ? 'boss' : 'enemy');
     characters.set(id, char);
     return char;
   },

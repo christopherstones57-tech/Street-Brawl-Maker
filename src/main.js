@@ -57,3 +57,19 @@ window.game = new Phaser.Game({
     ResultsScene
   ]
 });
+
+// The FreeMilk host appends a "Made with FreeMilk" badge to the page. The game
+// fills the whole screen, so remove that badge whenever the host injects it.
+(function removeHostBadge() {
+  const strip = () => {
+    for (const el of document.querySelectorAll('freemilk-badge')) el.remove();
+  };
+  strip();
+  if (typeof MutationObserver !== 'undefined') {
+    new MutationObserver(strip).observe(document.documentElement, {
+      childList: true,
+      subtree: true
+    });
+  }
+  window.addEventListener('load', strip);
+})();

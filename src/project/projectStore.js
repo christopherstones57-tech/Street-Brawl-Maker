@@ -31,6 +31,8 @@ const SLOT_KEY_PREFIX = 'street-brawl-maker.slot.';
 export const PROJECT_FORMAT = 'street-brawl-maker-project';
 export const PROJECT_FILE_VERSION = 4;
 export const PROJECT_FILE_NAME = 'street-brawl-maker-project.json';
+export const DLC_FORMAT = 'street-brawl-maker-dlc';
+export const DLC_FILE_VERSION = 1;
 
 let highScore = 0;
 let difficulty = 'medium';
@@ -753,11 +755,12 @@ export function exportProjectFile() {
   }
 }
 
-/// Read, apply and save a project JSON file chosen by the user.
-export async function importProjectFile(file) {
+/// Read a chosen file as JSON text and parse it. Returns { ok, data } or
+/// { ok: false, error }.
+async function readJsonFile(file) {
   if (!file) return { ok: false, error: 'No file chosen.' };
   if (file.size && file.size > 8 * 1024 * 1024) {
-    return { ok: false, error: 'That project file is too large.' };
+    return { ok: false, error: 'That file is too large.' };
   }
   let text;
   try {
@@ -774,16 +777,110 @@ export async function importProjectFile(file) {
   } catch {
     return { ok: false, error: 'Could not read that file.' };
   }
-  let data;
   try {
-    data = JSON.parse(text);
+    return { ok: true, data: JSON.parse(text) };
   } catch {
     return { ok: false, error: 'That file is not valid project JSON.' };
   }
-  const result = applyProject(data);
+}
+
+/// Read, apply and save a project JSON file chosen by the user.
+export async function importProjectFile(file) {
+  const read = await readJsonFile(file);
+  if (!read.ok) return read;
+  const result = applyProject(read.data);
   if (!result.ok) return result;
   saveProject();
   return { ok: true };
+}
+
+// ------------------------------------------------------------------ DLC packs
+//
+// A DLC pack is a small JSON file of extra graphics: character sheets and
+// props in the same encoded form as a project file. A shared project file
+// works too — its characters and props are added as new custom entries and
+// nothing already in the current project is replaced.
+
+function decodeDlcCharacters(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const pixels = decodePixels(item.pixels, SHEET_W * SHEET_H);
+    if (!pixels) continue;
+    out.push({
+      name: typeof item.name === 'string' ? item.name.trim().slice(0, 40) : '',
+      role: item.role === 'boss' ? 'boss' : 'enemy',
+      frameCount: item.frameCount,
+      pixels,
+      palette: restorePalette(item.palette),
+      shapes: cloneShapes(item.shapes)
+    });
+  }
+  return out;
+}
+
+function decodeDlcProps(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object' || item.imageBacked) continue;
+    const width = Math.round(Number(item.width));
+    const height = Math.round(Number(item.height));
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1) {
+      continue;
+    }
+    if (width > PROP_MAX_SIZE || height > PROP_MAX_SIZE) continue;
+    const pixels = decodePixels(item.pixels, width * height);
+    if (!pixels) continue;
+    out.push({
+      name: typeof item.name === 'string' ? item.name.trim().slice(0, 40) : '',
+      width,
+      height,
+      pixels,
+      palette: restorePalette(item.palette)
+    });
+  }
+  return out;
+}
+
+/// Merge a DLC pack (or a shared project file) into the current project: its
+/// characters and props are added as new custom entries. Returns
+/// { ok: true, characters, props } or { ok: false, error }.
+export function applyDlc(data) {
+  if (!data || typeof data !== 'object') {
+    return { ok: false, error: 'That file is not a Street Brawl Maker DLC pack.' };
+  }
+  const isDlc = data.format === DLC_FORMAT;
+  const isProject = data.format === PROJECT_FORMAT;
+  if (!isDlc && !isProject) {
+    return { ok: false, error: 'That file is not a Street Brawl Maker DLC pack.' };
+  }
+  if (typeof data.version !== 'number' || !Number.isFinite(data.version) || data.version < 1) {
+    return { ok: false, error: 'That DLC file has an unknown format.' };
+  }
+  if (isDlc && data.version > DLC_FILE_VERSION) {
+    return { ok: false, error: 'That DLC pack was made with a newer version of the game.' };
+  }
+  if (isProject && data.version > PROJECT_FILE_VERSION) {
+    return { ok: false, error: 'That project was made with a newer version of the game.' };
+  }
+  const characters = decodeDlcCharacters(data.characters);
+  const props = decodeDlcProps(data.props);
+  if (characters.length === 0 && props.length === 0) {
+    return { ok: false, error: 'That DLC pack has no characters or props to import.' };
+  }
+  for (const char of characters) characterStore.addCustom(char);
+  for (const prop of props) propStore.addCustom(prop);
+  saveProject();
+  return { ok: true, characters: characters.length, props: props.length };
+}
+
+/// Read and apply a DLC pack JSON file chosen by the user.
+export async function importDlcFile(file) {
+  const read = await readJsonFile(file);
+  if (!read.ok) return read;
+  return applyDlc(read.data);
 }
 
 /// Small snapshot of what the project currently holds, for the project screen.

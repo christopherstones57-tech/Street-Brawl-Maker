@@ -6,6 +6,7 @@ import {
   saveProject,
   exportProjectFile,
   importProjectFile,
+  importDlcFile,
   projectSummary,
   getDifficulty,
   setDifficulty,
@@ -376,26 +377,38 @@ export class ProjectScene extends Phaser.Scene {
     );
     y += btnH + gap;
 
-    // Import, and the projects screen to switch between saved games.
-    const halfBtn = Math.floor((panelW - gap) / 2);
+    // Import a project, import DLC graphics (characters and props), and the
+    // projects screen to switch between saved games.
+    const thirdBtn = Math.floor((panelW - gap * 2) / 3);
+    const importFont = compact ? 8 : 9;
     this.addButton(
       bx,
       y,
-      halfBtn,
+      thirdBtn,
       btnH,
       'IMPORT PROJECT',
       () => this.onImport(),
-      compact ? 9 : 10,
+      importFont,
       { fill: COL.orange, stroke: COL.orangeStroke, text: '#ffedd5' }
     );
     this.addButton(
-      bx + halfBtn + gap,
+      bx + thirdBtn + gap,
       y,
-      panelW - halfBtn - gap,
+      thirdBtn,
+      btnH,
+      'IMPORT DLC',
+      () => this.onImportDlc(),
+      importFont,
+      { fill: COL.blue, stroke: COL.blueStroke, text: '#bae6fd' }
+    );
+    this.addButton(
+      bx + (thirdBtn + gap) * 2,
+      y,
+      panelW - (thirdBtn + gap) * 2,
       btnH,
       'MY PROJECTS',
       () => this.openProjects(),
-      compact ? 9 : 10,
+      importFont,
       { stroke: COL.gold, text: '#fde68a' }
     );
     y += btnH + gap;
@@ -479,6 +492,55 @@ export class ProjectScene extends Phaser.Scene {
         this.leaving = true;
         this.scene.start('Boot');
       });
+    });
+    input.click();
+  }
+
+  /// Import a DLC pack of extra graphics: characters and props from a pack
+  /// file (or a shared project file) are added to this project as new custom
+  /// entries, leaving everything already here in place.
+  onImportDlc() {
+    if (this.leaving || this.importing) return;
+    if (this.importInput && this.importInput.parentNode) {
+      this.importInput.parentNode.removeChild(this.importInput);
+    }
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.json,application/json';
+    input.style.position = 'fixed';
+    input.style.left = '-9999px';
+    input.style.top = '0';
+    document.body.appendChild(input);
+    this.importInput = input;
+
+    const cleanupInput = () => {
+      if (input.parentNode) input.parentNode.removeChild(input);
+      if (this.importInput === input) this.importInput = null;
+    };
+
+    input.addEventListener('change', async () => {
+      const file = input.files && input.files[0];
+      cleanupInput();
+      if (!file || this.destroyed || this.leaving) return;
+      this.importing = true;
+      this.setStatus('Importing DLC...', 'muted');
+      const result = await importDlcFile(file);
+      if (this.destroyed || this.leaving) return;
+      this.importing = false;
+      if (!result.ok) {
+        haptic('tick');
+        this.setStatus(result.error || 'Could not import that DLC pack.', 'bad');
+        return;
+      }
+      haptic('impact');
+      playSfx('special');
+      const parts = [];
+      if (result.characters > 0) {
+        parts.push(`${result.characters} character${result.characters === 1 ? '' : 's'}`);
+      }
+      if (result.props > 0) parts.push(`${result.props} prop${result.props === 1 ? '' : 's'}`);
+      this.setStatus(`DLC imported: ${parts.join(' and ')} added.`, 'ok');
+      this.buildUI();
     });
     input.click();
   }
