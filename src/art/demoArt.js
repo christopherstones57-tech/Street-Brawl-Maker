@@ -1,0 +1,317 @@
+// The built-in demo's artwork: the houses, street props, clouds and animated
+// GIFs baked into small indexed pixel buffers (see demoArtData.js). The props
+// join the built-in prop library and the default stage places them along the
+// street, while the clouds and animated skyline pictures back its layers.
+// Decoding is asynchronous (gzip), so BootScene awaits ensureDemoArtLoaded()
+// before the prop store is filled; everything falls back to the code-drawn
+// art when the data cannot be decoded.
+
+import { PALETTE_SIZE, hexToRgb } from '../characters/characterStore.js';
+import { DEMO_ART_CHUNKS } from './demoArtData.js';
+
+export const DEMO_BUILDING_IDS = [
+  'shop-fruit',
+  'house-peach',
+  'video-arcade',
+  'highrise',
+  'house-coral',
+  'shop-tv',
+  'garage',
+  'house-residents',
+  'shop-launderette',
+  'shop-phone',
+  'baths',
+  'shop-pawn',
+  'house-ochre'
+];
+
+export const DEMO_ROADSIDE_IDS = [
+  'tree-oak',
+  'tree-maple',
+  'street-bench',
+  'tree-cherry',
+  'hydrant',
+  'tree-pine',
+  'bin-wheelie',
+  'phone-box',
+  'tree-poplar',
+  'bin-litter',
+  'ladder-wood',
+  'ladder-metal',
+  'ladder-red'
+];
+
+export const DEMO_EXTRA_IDS = ['dog'];
+
+export const DEMO_LAYER_KEYS = {
+  clouds: 'builtin:clouds',
+  skyline: 'builtin:skyline',
+  windmill: 'builtin:windmill'
+};
+
+const demoProps = [];
+const demoScales = new Map();
+const demoLayers = new Map();
+
+let loaded = false;
+let loadPromise = null;
+
+function isBuildingId(id) {
+  return DEMO_BUILDING_IDS.includes(id);
+}
+
+function base64ToBytes(text) {
+  const bin = atob(text);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+async function gunzip(bytes) {
+  if (typeof DecompressionStream === 'undefined') {
+    throw new Error('DecompressionStream is not available');
+  }
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+  const buf = await new Response(stream).arrayBuffer();
+  return new Uint8Array(buf);
+}
+
+function expandPalette(list) {
+  const palette = new Array(PALETTE_SIZE).fill(null);
+  if (Array.isArray(list)) {
+    for (let i = 0; i < list.length && i + 1 < PALETTE_SIZE; i++) {
+      if (typeof list[i] === 'string' && list[i]) palette[i + 1] = list[i];
+    }
+  }
+  return palette;
+}
+
+/// Decode a compact run-length stream (value byte, then a varint run length)
+/// back into one palette slot per pixel.
+function decodeRle(bytes, expectedLength) {
+  const out = new Uint8Array(expectedLength);
+  let offset = 0;
+  let i = 0;
+  while (i < bytes.length && offset < expectedLength) {
+    const value = bytes[i++];
+    let run = 0;
+    let shift = 0;
+    let b = 0;
+    do {
+      if (i >= bytes.length) return out;
+      b = bytes[i++];
+      run |= (b & 127) << shift;
+      shift += 7;
+    } while (b & 128);
+    const end = Math.min(expectedLength, offset + run);
+    out.fill(value, offset, end);
+    offset = end;
+  }
+  return out;
+}
+
+function readPixels(block, item) {
+  const size = item.w * item.h;
+  if (item.mode === 'raw') {
+    const out = new Uint8Array(size);
+    out.set(block.subarray(0, Math.min(block.length, size)));
+    return out;
+  }
+  return decodeRle(block, size);
+}
+
+function indexedCanvas(width, height, pixels, palette) {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  const image = ctx.createImageData(width, height);
+  const rgb = new Array(PALETTE_SIZE);
+  for (let i = 1; i < PALETTE_SIZE; i++) {
+    const hex = palette[i];
+    if (hex) {
+      const c = hexToRgb(hex);
+      if (c) rgb[i] = c;
+    }
+  }
+  const total = width * height;
+  for (let i = 0; i < total; i++) {
+    const idx = pixels[i];
+    if (!idx) continue;
+    const c = rgb[idx];
+    if (!c) continue;
+    const o = i * 4;
+    image.data[o] = c[0];
+    image.data[o + 1] = c[1];
+    image.data[o + 2] = c[2];
+    image.data[o + 3] = 255;
+  }
+  ctx.putImageData(image, 0, 0);
+  return canvas;
+}
+
+function parseChunk(bytes) {
+  if (bytes.length < 4) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const headerLength = view.getUint32(0, true);
+  if (4 + headerLength > bytes.length) return null;
+  const headerText = new TextDecoder().decode(bytes.subarray(4, 4 + headerLength));
+  const header = JSON.parse(headerText);
+  let offset = 4 + headerLength;
+  const nextBlock = (length) => {
+    const block = bytes.subarray(offset, offset + length);
+    offset += length;
+    return block;
+  };
+  return { header, nextBlock };
+}
+
+function takeStill(item, nextBlock) {
+  if (!item) return null;
+  const block = nextBlock(item.len);
+  const pixels = readPixels(block, item);
+  const palette = expandPalette(item.pal);
+  const canvas = indexedCanvas(item.w, item.h, pixels, palette);
+  return { width: item.w, height: item.h, canvas };
+}
+
+function takeAnimation(item, nextBlock) {
+  if (!item) return null;
+  const frames = [];
+  for (const frame of item.frames || []) {
+    const block = nextBlock(frame.len);
+    const pixels = readPixels(block, { ...frame, w: item.w, h: item.h });
+    const palette = expandPalette(frame.pal || item.pal);
+    frames.push(indexedCanvas(item.w, item.h, pixels, palette));
+  }
+  if (frames.length === 0) return null;
+  const delays = Array.isArray(item.delays) && item.delays.length === frames.length
+    ? item.delays.map((d) => Math.max(20, Number(d) || 100))
+    : frames.map(() => 100);
+  const total = delays.reduce((sum, d) => sum + d, 0);
+  return {
+    width: item.w,
+    height: item.h,
+    frames,
+    delays,
+    total,
+    animated: frames.length > 1
+  };
+}
+
+async function decodeAllChunks() {
+  const props = [];
+  const scales = new Map();
+  const layers = new Map();
+  for (const encoded of DEMO_ART_CHUNKS) {
+    if (typeof encoded !== 'string' || !encoded) continue;
+    const raw = await gunzip(base64ToBytes(encoded));
+    const parsed = parseChunk(raw);
+    if (!parsed) continue;
+    const { header, nextBlock } = parsed;
+
+    for (const item of header.props || []) {
+      const block = nextBlock(item.len);
+      const pixels = readPixels(block, item);
+      // The library already has a code-drawn 'bench': keep both.
+      const id = item.id === 'bench' ? 'street-bench' : item.id;
+      props.push({
+        id,
+        name: item.name,
+        width: item.w,
+        height: item.h,
+        pixels,
+        palette: expandPalette(item.pal),
+        builtin: true
+      });
+      scales.set(id, Math.round((Number(item.scale) || 1) * 10) / 10);
+    }
+
+    const cloudsFair = takeStill(header.cloudsFair, nextBlock);
+    if (cloudsFair) layers.set('cloudsFair', cloudsFair);
+    const cloudsStorm = takeStill(header.cloudsStorm, nextBlock);
+    if (cloudsStorm) layers.set('cloudsStorm', cloudsStorm);
+
+    const skyline = takeAnimation(header.skyline, nextBlock);
+    if (skyline) layers.set('skyline', skyline);
+    const windmill = takeAnimation(header.windmill, nextBlock);
+    if (windmill) layers.set('windmill', windmill);
+  }
+  return { props, scales, layers };
+}
+
+/// Decode the baked artwork once so the built-in prop library and the demo
+/// stage layers can use it. Resolves true when the art is ready, false when
+/// decompression failed (the code-drawn fallback is used then).
+export function ensureDemoArtLoaded() {
+  if (loaded) return Promise.resolve(demoProps.length > 0 || demoLayers.size > 0);
+  if (!loadPromise) {
+    loadPromise = decodeAllChunks()
+      .then((data) => {
+        for (const prop of data.props) {
+          if (!demoProps.some((p) => p.id === prop.id)) demoProps.push(prop);
+        }
+        for (const [id, scale] of data.scales) demoScales.set(id, scale);
+        for (const [key, asset] of data.layers) demoLayers.set(key, asset);
+        loaded = true;
+        return demoProps.length > 0 || demoLayers.size > 0;
+      })
+      .catch(() => {
+        loaded = true;
+        return false;
+      });
+  }
+  return loadPromise;
+}
+
+export function isDemoArtLoaded() {
+  return loaded;
+}
+
+/// The built-in demo props decoded from the baked artwork, ready for
+/// propStore.init() alongside the code-drawn props.
+export function buildDemoProps() {
+  return demoProps.map((prop) => ({ ...prop }));
+}
+
+export function isDemoBuildingProp(id) {
+  return DEMO_BUILDING_IDS.includes(id);
+}
+
+export function demoArtScale(propId) {
+  return demoScales.get(propId) || 0;
+}
+
+/// Resolve a built-in demo layer picture: the clouds (fair or storm by the
+/// stage weather), the static skyline flags or the animated windmill.
+export function getDemoLayerAsset(value, weatherId) {
+  if (value === DEMO_LAYER_KEYS.clouds) {
+    const stormy = weatherId === 'rain' || weatherId === 'storm';
+    const asset = demoLayers.get(stormy ? 'cloudsStorm' : 'cloudsFair');
+    return asset ? { type: 'still', canvas: asset.canvas, width: asset.width, height: asset.height } : null;
+  }
+  if (value === DEMO_LAYER_KEYS.skyline) {
+    const asset = demoLayers.get('skyline');
+    if (!asset || !asset.frames[0]) return null;
+    return { type: 'still', canvas: asset.frames[0], width: asset.width, height: asset.height };
+  }
+  if (value === DEMO_LAYER_KEYS.windmill) {
+    const asset = demoLayers.get('windmill');
+    if (!asset) return null;
+    return {
+      type: 'animated',
+      gif: {
+        width: asset.width,
+        height: asset.height,
+        frames: asset.frames,
+        delays: asset.delays,
+        total: asset.total
+      }
+    };
+  }
+  return null;
+}
+
+export function isDemoLayerKey(value) {
+  return typeof value === 'string' && value.indexOf('builtin:') === 0;
+}

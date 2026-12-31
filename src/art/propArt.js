@@ -4,6 +4,7 @@
 // edited and recoloured in the prop editor.
 
 import { canvasToIndexed } from '../props/quantize.js';
+import { buildDemoProps } from './demoArt.js';
 
 const OUTLINE = '#17121c';
 
@@ -655,9 +656,10 @@ export const ROADSIDE_PROP_IDS = [
   'parked-car'
 ];
 
-/// Build the full built-in prop library: one indexed prop per definition.
+/// Build the full built-in prop library: the demo's baked artwork props first
+/// (when their data decoded), then one indexed prop per code-drawn definition.
 export function buildBuiltinProps() {
-  return PROP_DEFS.map((def) => {
+  const drawn = PROP_DEFS.map((def) => {
     const canvas = makeCanvas(def.width, def.height);
     def.draw(canvas.getContext('2d'));
     const { pixels, palette } = canvasToIndexed(canvas);
@@ -671,4 +673,5 @@ export function buildBuiltinProps() {
       builtin: true
     };
   });
+  return [...buildDemoProps(), ...drawn];
 }

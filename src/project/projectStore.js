@@ -14,7 +14,7 @@ import {
 import { isBuiltinCharacterId } from '../characters/roster.js';
 import { propStore, PROP_MAX_SIZE } from '../props/propStore.js';
 import { buildBuiltinProps } from '../art/propArt.js';
-import { stageStore } from '../stage/stageStore.js';
+import { stageStore, isLegacyDemoStage } from '../stage/stageStore.js';
 import {
   getMusicVolume,
   musicEnabled,
@@ -28,7 +28,7 @@ export const SLOTS_STORAGE_KEY = 'street-brawl-maker.slots.v1';
 export const MAX_PROJECT_SLOTS = 6;
 const SLOT_KEY_PREFIX = 'street-brawl-maker.slot.';
 export const PROJECT_FORMAT = 'street-brawl-maker-project';
-export const PROJECT_FILE_VERSION = 3;
+export const PROJECT_FILE_VERSION = 4;
 export const PROJECT_FILE_NAME = 'street-brawl-maker-project.json';
 
 let highScore = 0;
@@ -329,6 +329,10 @@ export function applyProject(data) {
   }
   if (!stageStore.restore(stage)) {
     return { ok: false, error: 'Could not load the stage in that project.' };
+  }
+  const legacyDemoArt = data.version < 4;
+  if (legacyDemoArt && isLegacyDemoStage(stage)) {
+    stageStore.init();
   }
 
   const settings =

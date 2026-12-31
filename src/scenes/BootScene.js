@@ -3,6 +3,7 @@
 // over to the brawl.
 
 import { ensureCharacterStoreLoaded } from '../art/characterArt.js';
+import { ensureDemoArtLoaded } from '../art/demoArt.js';
 import { buildBuiltinProps } from '../art/propArt.js';
 import { buildStageTextures } from '../art/stageArt.js';
 import { propStore } from '../props/propStore.js';
@@ -24,6 +25,7 @@ export class BootScene extends Phaser.Scene {
       })
       .setOrigin(0.5);
     await ensureCharacterStoreLoaded();
+    await ensureDemoArtLoaded();
     loading.destroy();
     if (!propStore.ready) {
       propStore.init(buildBuiltinProps());
@@ -33,7 +35,7 @@ export class BootScene extends Phaser.Scene {
     }
     buildStageTextures(this);
     loadProject();
-    await preloadLayerImages(stageStore.stage.layers);
+    await preloadLayerImages(stageStore.stage.layers, stageStore.stage.weather);
     enableAutoSave();
     this.scene.start('Brawl');
   }

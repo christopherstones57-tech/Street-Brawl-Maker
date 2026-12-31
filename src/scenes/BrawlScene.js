@@ -241,14 +241,15 @@ export class BrawlScene extends Phaser.Scene {
     for (const layer of layers) {
       const depth = layer.depth;
       const scale = Number.isFinite(layer.scale) ? layer.scale : 1;
-      const gif = layer.image ? getLayerGif(layer.image) : null;
-      const picture = !gif && layer.image ? getLayerImage(layer.image) : null;
+      const gif = layer.image ? getLayerGif(layer.image, this.weatherId) : null;
+      const picture = !gif && layer.image ? getLayerImage(layer.image, null, this.weatherId) : null;
       let key = layer.kind === 'sky' ? 'sky-grad' : layer.kind;
       let gifState = null;
+      const weatherTag = this.weatherId;
       if (gif) {
         // An animated background: one canvas texture whose picture is swapped
         // for the GIF's current frame as the clock runs.
-        key = `layer-gif-${layer.id}-${layer.image.length}`;
+        key = `layer-gif-${layer.id}-${layer.image ? layer.image.length : 0}-${weatherTag}`;
         if (this.textures.exists(key)) this.textures.remove(key);
         const canvas = document.createElement('canvas');
         canvas.width = gif.width;
@@ -259,8 +260,9 @@ export class BrawlScene extends Phaser.Scene {
         if (tex && tex.refresh) tex.refresh();
         gifState = { gif, canvas, ctx: gifCtx, tex, frame: 0, start: this.time.now };
       } else if (picture) {
-        key = `layer-img-${layer.id}-${layer.image.length}`;
-        if (!this.textures.exists(key)) this.textures.addCanvas(key, picture);
+        key = `layer-img-${layer.id}-${layer.image ? layer.image.length : 0}-${weatherTag}`;
+        if (this.textures.exists(key)) this.textures.remove(key);
+        this.textures.addCanvas(key, picture);
       }
       if (layer.kind === 'sky') {
         const sprite = this.add

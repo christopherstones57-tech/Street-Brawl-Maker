@@ -14,6 +14,13 @@ import {
 } from '../combat.js';
 import { propStore } from '../props/propStore.js';
 import { BUILDING_PROP_IDS, ROADSIDE_PROP_IDS } from '../art/propArt.js';
+import {
+  DEMO_BUILDING_IDS,
+  DEMO_ROADSIDE_IDS,
+  DEMO_LAYER_KEYS,
+  demoArtScale,
+  isDemoBuildingProp
+} from '../art/demoArt.js';
 
 export const STAGE_EDIT_TOP = -350;
 export const STAGE_EDIT_BOTTOM = 240;
@@ -39,11 +46,12 @@ export function obstacleFootprint(prop, item) {
 }
 
 export function defaultScaleForProp(propId) {
-  return 2;
+  const artScale = demoArtScale(propId);
+  return artScale > 0 ? artScale : 2;
 }
 
 export function defaultDepthForProp(propId) {
-  return BUILDING_PROP_IDS.includes(propId) ? -50 : -24;
+  return BUILDING_PROP_IDS.includes(propId) || isDemoBuildingProp(propId) ? -50 : -24;
 }
 
 function createDefaultStage() {
@@ -53,49 +61,80 @@ function createDefaultStage() {
     start: { x: 220, y: GROUND_Y },
     layers: [
       { id: 'layer-sky-1', kind: 'sky', parallax: 0, depth: -100, y: 0, scale: 1 },
-      { id: 'layer-clouds-1', kind: 'clouds', parallax: 0.12, depth: -95, y: -180, scale: 2 },
-      { id: 'layer-skyline-1', kind: 'skyline', parallax: 0.25, depth: -90, y: 10, scale: 4 }
+      {
+        id: 'layer-clouds-1',
+        kind: 'clouds',
+        parallax: 0.12,
+        depth: -95,
+        y: -180,
+        scale: 2,
+        image: DEMO_LAYER_KEYS.clouds
+      },
+      {
+        id: 'layer-skyline-1',
+        kind: 'skyline',
+        parallax: 0.25,
+        depth: -90,
+        y: 10,
+        scale: 4,
+        image: DEMO_LAYER_KEYS.skyline
+      },
+      {
+        id: 'layer-windmill-1',
+        kind: 'skyline',
+        parallax: 0.25,
+        depth: -88,
+        y: 10,
+        scale: 4,
+        image: DEMO_LAYER_KEYS.windmill
+      }
     ],
     props: [],
     waves: []
   };
 
-  const buildingIds = BUILDING_PROP_IDS.filter((id) => propStore.get(id));
+  let buildingIds = DEMO_BUILDING_IDS.filter((id) => propStore.get(id));
+  if (buildingIds.length === 0) {
+    buildingIds = BUILDING_PROP_IDS.filter((id) => propStore.get(id));
+  }
   let cursor = -44;
   let i = 0;
   while (buildingIds.length > 0 && cursor < STAGE_WIDTH + 80) {
     const prop = propStore.get(buildingIds[i % buildingIds.length]);
-    const w = prop.width * 2;
+    const scale = defaultScaleForProp(prop.id);
+    const w = prop.width * scale;
     stage.props.push({
       id: `prop-b-${i + 1}`,
       propId: prop.id,
       x: Math.round(cursor + w / 2),
       y: 10,
-      scale: 2,
+      scale,
       depth: -50 - (i % 2),
       solid: false,
       breakable: false,
       health: BREAKABLE.defaultHealth
     });
-    cursor += w - 10;
+    cursor += w - 12;
     i++;
   }
 
-  const roadsideIds = ROADSIDE_PROP_IDS.filter((id) => propStore.get(id));
+  let roadsideIds = DEMO_ROADSIDE_IDS.filter((id) => propStore.get(id));
+  if (roadsideIds.length === 0) {
+    roadsideIds = ROADSIDE_PROP_IDS.filter((id) => propStore.get(id));
+  }
   if (roadsideIds.length > 0) {
     let rx = 96;
     let n = 0;
     while (rx < STAGE_WIDTH - 40) {
       const prop = propStore.get(roadsideIds[n % roadsideIds.length]);
       if (prop) {
-        const isCar = prop.id === 'parked-car';
         stage.props.push({
           id: `prop-r-${n + 1}`,
           propId: prop.id,
           x: Math.round(rx),
-          y: isCar ? 62 : 22,
-          scale: 2,
-          depth: isCar ? -22 : -24,
+          y: 22,
+          scale: defaultScaleForProp(prop.id),
+          depth: -24,
           solid: false,
           breakable: false,
           health: BREAKABLE.defaultHealth
@@ -103,6 +142,23 @@ function createDefaultStage() {
       }
       n++;
       rx += 150 + (n % 3) * 28;
+    }
+  }
+
+  if (propStore.get('dog')) {
+    const dogScale = defaultScaleForProp('dog');
+    for (const [idx, x] of [[1, 360], [2, 4380]]) {
+      stage.props.push({
+        id: `prop-d-${idx}`,
+        propId: 'dog',
+        x,
+        y: 24,
+        scale: dogScale,
+        depth: -23,
+        solid: false,
+        breakable: false,
+        health: BREAKABLE.defaultHealth
+      });
     }
   }
 
@@ -136,6 +192,127 @@ function createDefaultStage() {
     });
   }
   return stage;
+}
+
+/// The default stage as it was built before the demo artwork was added, used
+/// to recognise untouched saves that can be upgraded to the new demo street.
+function buildLegacyDefaultStage() {
+  const stage = {
+    width: STAGE_WIDTH,
+    weather: 'clear',
+    start: { x: 220, y: GROUND_Y },
+    layers: [
+      { id: 'layer-sky-1', kind: 'sky', parallax: 0, depth: -100, y: 0, scale: 1 },
+      { id: 'layer-clouds-1', kind: 'clouds', parallax: 0.12, depth: -95, y: -180, scale: 2 },
+      { id: 'layer-skyline-1', kind: 'skyline', parallax: 0.25, depth: -90, y: 10, scale: 4 }
+    ],
+    props: [],
+    waves: []
+  };
+  const buildingIds = BUILDING_PROP_IDS.filter((id) => propStore.get(id));
+  let cursor = -44;
+  let i = 0;
+  while (buildingIds.length > 0 && cursor < STAGE_WIDTH + 80) {
+    const prop = propStore.get(buildingIds[i % buildingIds.length]);
+    const w = prop.width * 2;
+    stage.props.push({
+      id: `prop-b-${i + 1}`,
+      propId: prop.id,
+      x: Math.round(cursor + w / 2),
+      y: 10,
+      scale: 2,
+      depth: -50 - (i % 2),
+      solid: false,
+      breakable: false,
+      health: BREAKABLE.defaultHealth
+    });
+    cursor += w - 10;
+    i++;
+  }
+  const roadsideIds = ROADSIDE_PROP_IDS.filter((id) => propStore.get(id));
+  if (roadsideIds.length > 0) {
+    let rx = 96;
+    let n = 0;
+    while (rx < STAGE_WIDTH - 40) {
+      const prop = propStore.get(roadsideIds[n % roadsideIds.length]);
+      if (prop) {
+        const isCar = prop.id === 'parked-car';
+        stage.props.push({
+          id: `prop-r-${n + 1}`,
+          propId: prop.id,
+          x: Math.round(rx),
+          y: isCar ? 62 : 22,
+          scale: 2,
+          depth: isCar ? -22 : -24,
+          solid: false,
+          breakable: false,
+          health: BREAKABLE.defaultHealth
+        });
+      }
+      n++;
+      rx += 150 + (n % 3) * 28;
+    }
+  }
+  const addSolid = (propId, x, y) => {
+    if (!propStore.get(propId)) return;
+    stage.props.push({
+      id: `prop-o-${stage.props.length + 1}`,
+      propId,
+      x,
+      y,
+      scale: 2,
+      depth: laneDepth(y),
+      solid: true,
+      breakable: false,
+      health: BREAKABLE.defaultHealth
+    });
+  };
+  addSolid('trash-can', 2500, 98);
+  addSolid('parked-car', 4700, 176);
+  addSolid('trash-can', 6900, 174);
+  const waveX = [400, 2200, 4000, 5800, 7600];
+  for (let k = 0; k < waveX.length; k++) {
+    stage.waves.push({
+      id: `wave-${k + 1}`,
+      x: waveX[k],
+      y: GROUND_Y,
+      count: 1,
+      boss: false,
+      enemies: []
+    });
+  }
+  return stage;
+}
+
+/// True when a saved stage is still the untouched original default street,
+/// so loading an older project can swap it for the built-in demo artwork.
+export function isLegacyDemoStage(saved) {
+  if (!saved || typeof saved !== 'object') return false;
+  const expected = buildLegacyDefaultStage();
+  const layerKey = (list) =>
+    (list || [])
+      .map((l) => [l.id, l.kind, l.parallax, l.depth, l.y, l.scale, l.image || null].join(':'))
+      .join('|');
+  const propKey = (list) =>
+    (list || [])
+      .map((p) =>
+        [p.id, p.propId, p.x, p.y, p.scale, p.depth, !!p.solid, !!p.breakable, p.health].join(':')
+      )
+      .join('|');
+  const waveKey = (list) =>
+    (list || [])
+      .map((w) =>
+        [w.id, w.x, w.y, w.count, !!w.boss, Array.isArray(w.enemies) ? w.enemies.join(',') : ''].join(':')
+      )
+      .join('|');
+  const startKey = (s) => (s && s.start ? `${s.start.x}:${s.start.y}` : '');
+  return (
+    saved.weather === expected.weather &&
+    startKey(saved) === startKey(expected) &&
+    layerKey(saved.layers) === layerKey(expected.layers) &&
+    propKey(saved.props) === propKey(expected.props) &&
+    waveKey(saved.waves) === waveKey(expected.waves)
+  );
 }
 
 function finiteNumber(value, fallback) {
@@ -216,7 +393,7 @@ export const stageStore = {
         scale: Math.max(0.25, Math.min(8, finiteNumber(item.scale, def.scale))),
         image:
           typeof item.image === 'string' &&
-          item.image.startsWith('data:image/') &&
+          (item.image.startsWith('data:image/') || item.image.startsWith('builtin:')) &&
           item.image.length <= 1500000
             ? item.image
             : null

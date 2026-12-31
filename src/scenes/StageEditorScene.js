@@ -30,7 +30,7 @@ import {
   defaultDepthForProp
 } from '../stage/stageStore.js';
 import { WEATHER_ORDER, weatherDef, drawWeather } from '../stage/weatherFx.js';
-import { layerFrameCanvas, isGifDataUrl, importLayerImageFile } from '../stage/layerImages.js';
+import { layerFrameCanvas, isAnimatedLayerImage, importLayerImageFile } from '../stage/layerImages.js';
 import { buildPropData } from '../props/imageImport.js';
 import { saveProject } from '../project/projectStore.js';
 import { playSfx } from '../audio/sfx.js';
@@ -1018,7 +1018,7 @@ export class StageEditorScene extends Phaser.Scene {
         cw,
         rowH - 3,
         `${def.name}   P ${layer.parallax.toFixed(2)}   D ${Math.round(layer.depth)}${
-          layer.image ? (isGifDataUrl(layer.image) ? '   GIF' : '   IMG') : ''
+          layer.image ? (isAnimatedLayerImage(layer.image) ? '   GIF' : '   IMG') : ''
         }`,
         () => this.selectLayer(layer.id),
         9,
@@ -1042,7 +1042,7 @@ export class StageEditorScene extends Phaser.Scene {
         cx,
         ctrlY,
         `${def.name}  PARALLAX ${layer.parallax.toFixed(2)}  DEPTH ${Math.round(layer.depth)}${
-          layer.image ? (isGifDataUrl(layer.image) ? '  GIF' : '  IMG') : ''
+          layer.image ? (isAnimatedLayerImage(layer.image) ? '  GIF' : '  IMG') : ''
         }`,
         { fontStyle: 'bold', fontSize: '9px', color: '#e5e7eb' },
         this.panelContent
@@ -1720,9 +1720,14 @@ export class StageEditorScene extends Phaser.Scene {
       } else if (d.type === 'layer') {
         const layer = d.item;
         const picture = layer.image
-          ? layerFrameCanvas(layer.image, time, () => {
-              this.viewDirty = true;
-            })
+          ? layerFrameCanvas(
+              layer.image,
+              time,
+              () => {
+                this.viewDirty = true;
+              },
+              weather.id
+            )
           : null;
         if (layer.kind === 'sky') {
           if (picture) {
@@ -1994,7 +1999,7 @@ export class StageEditorScene extends Phaser.Scene {
     const animated =
       stage.weather !== 'clear' ||
       (stage.layers || []).some(
-        (l) => l.kind === 'clouds' || (l.image && isGifDataUrl(l.image))
+        (l) => l.kind === 'clouds' || (l.image && isAnimatedLayerImage(l.image))
       );
     if (this.viewDirty || (animated && time - this.lastDraw >= 80)) {
       this.viewDirty = false;
