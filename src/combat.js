@@ -117,6 +117,19 @@ export const DAWDLE = {
   deathMs: 5000
 };
 
+// Breakable stage props: the health a breakable prop starts with and the range
+// the stage editor allows. Breaking one sometimes drops a pickup: a medkit
+// that restores player health or a star that pays bonus score.
+export const BREAKABLE = {
+  defaultHealth: 30,
+  minHealth: 5,
+  maxHealth: 200,
+  step: 5,
+  dropChance: 0.45,
+  medkitHeal: 30,
+  starScore: 300
+};
+
 // Combo counter: hits chained inside the window keep the counter rising, and
 // chains of three or more earn a small extra score bonus per hit.
 export const COMBO = {

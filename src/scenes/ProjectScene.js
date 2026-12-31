@@ -110,6 +110,15 @@ export class ProjectScene extends Phaser.Scene {
     this.scene.start('Brawl');
   }
 
+  /// Open the projects screen to switch between saved games.
+  openProjects() {
+    if (this.leaving || this.importing) return;
+    this.leaving = true;
+    haptic('tick');
+    saveProject();
+    this.scene.start('ProjectSlots');
+  }
+
   makeText(x, y, value, style, container = this.root) {
     const t = this.add
       .text(x, y, value, { fontFamily: FONT, ...style })
@@ -313,16 +322,27 @@ export class ProjectScene extends Phaser.Scene {
     );
     y += btnH + gap;
 
-    // Import.
+    // Import, and the projects screen to switch between saved games.
+    const halfBtn = Math.floor((panelW - gap) / 2);
     this.addButton(
       bx,
       y,
-      panelW,
+      halfBtn,
       btnH,
       'IMPORT PROJECT',
       () => this.onImport(),
-      compact ? 11 : 12,
+      compact ? 9 : 10,
       { fill: COL.orange, stroke: COL.orangeStroke, text: '#ffedd5' }
+    );
+    this.addButton(
+      bx + halfBtn + gap,
+      y,
+      panelW - halfBtn - gap,
+      btnH,
+      'MY PROJECTS',
+      () => this.openProjects(),
+      compact ? 9 : 10,
+      { stroke: COL.gold, text: '#fde68a' }
     );
     y += btnH + gap;
 

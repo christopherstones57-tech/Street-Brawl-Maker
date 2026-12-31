@@ -13,6 +13,7 @@ import {
 } from '../characters/characterStore.js';
 import { isBuiltinCharacterId } from '../characters/roster.js';
 import { propStore, PROP_MAX_SIZE } from '../props/propStore.js';
+import { buildBuiltinProps } from '../art/propArt.js';
 import { stageStore } from '../stage/stageStore.js';
 import {
   getMusicVolume,
@@ -22,12 +23,16 @@ import {
 import { getSfxVolume, setSfxVolume } from '../audio/sfx.js';
 
 export const PROJECT_STORAGE_KEY = 'street-brawl-maker.project.v1';
+export const SLOTS_STORAGE_KEY = 'street-brawl-maker.slots.v1';
+export const MAX_PROJECT_SLOTS = 6;
+const SLOT_KEY_PREFIX = 'street-brawl-maker.slot.';
 export const PROJECT_FORMAT = 'street-brawl-maker-project';
 export const PROJECT_FILE_VERSION = 2;
 export const PROJECT_FILE_NAME = 'street-brawl-maker-project.json';
 
 let highScore = 0;
 let autoSaveEnabled = false;
+let slotsState = null;
 
 function clamp01(value) {
   const n = Number(value);
@@ -336,24 +341,293 @@ export function applyProject(data) {
   return { ok: true };
 }
 
-/// Save the live project to this device's local storage.
+// ------------------------------------------------------------ project slots
+//
+// Every saved game lives in its own slot: the slot index (ids, names, last
+// save times and card stats) sits in one small key and each slot's project
+// document in a key of its own, so a broken or huge project cannot take the
+// others down with it.
+
+function slotStorageKey(id) {
+  return `${SLOT_KEY_PREFIX}${id}`;
+}
+
+/// Card numbers for a project document, read straight from its data without
+/// loading it into the live stores.
+function statsFromProject(data) {
+  const stats = { highScore: 0, characters: 0, props: 0, waves: 0, weather: 'clear' };
+  if (!data || typeof data !== 'object') return stats;
+  const stage = data.stage && typeof data.stage === 'object' ? data.stage : {};
+  const settings = data.settings && typeof data.settings === 'object' ? data.settings : {};
+  const saved = Number(settings.highScore);
+  stats.highScore = Number.isFinite(saved) ? Math.max(0, Math.floor(saved)) : 0;
+  stats.characters = Array.isArray(data.characters) ? data.characters.length : 0;
+  stats.props = Array.isArray(data.props) ? data.props.length : 0;
+  stats.waves = Array.isArray(stage.waves) ? stage.waves.length : 0;
+  stats.weather = typeof stage.weather === 'string' ? stage.weather : 'clear';
+  return stats;
+}
+
+function cleanSlot(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const id = typeof raw.id === 'string' ? raw.id.trim().slice(0, 40) : '';
+  if (!id) return null;
+  const name =
+    typeof raw.name === 'string' && raw.name.trim()
+      ? raw.name.trim().slice(0, 24)
+      : id.toUpperCase();
+  const savedAt = Number(raw.savedAt);
+  const src = raw.stats && typeof raw.stats === 'object' ? raw.stats : {};
+  const hs = Number(src.highScore);
+  return {
+    id,
+    name,
+    savedAt: Number.isFinite(savedAt) ? savedAt : 0,
+    stats: {
+      highScore: Number.isFinite(hs) ? Math.max(0, Math.floor(hs)) : 0,
+      characters: Math.max(0, Math.round(Number(src.characters) || 0)),
+      props: Math.max(0, Math.round(Number(src.props) || 0)),
+      waves: Math.max(0, Math.round(Number(src.waves) || 0)),
+      weather: typeof src.weather === 'string' ? src.weather : 'clear'
+    }
+  };
+}
+
+function saveSlotsState() {
+  try {
+    if (slotsState) localStorage.setItem(SLOTS_STORAGE_KEY, JSON.stringify(slotsState));
+  } catch {
+    // Storage full or unavailable: the slot list is rebuilt from what is saved.
+  }
+}
+
+/// Load the project slots index, creating it on first use and moving a
+/// project saved by the old single-project version into the first slot.
+function ensureSlots() {
+  if (slotsState) return slotsState;
+  try {
+    const raw = localStorage.getItem(SLOTS_STORAGE_KEY);
+    if (raw) {
+      const data = JSON.parse(raw);
+      if (data && Array.isArray(data.slots)) {
+        const slots = data.slots.map(cleanSlot).filter(Boolean).slice(0, MAX_PROJECT_SLOTS);
+        if (slots.length > 0) {
+          const active = slots.some((s) => s.id === data.active) ? data.active : slots[0].id;
+          const nextNumber = Number.isFinite(Number(data.nextNumber))
+            ? Math.max(1, Math.floor(Number(data.nextNumber)))
+            : slots.length + 1;
+          slotsState = { version: 1, nextNumber, active, slots };
+          return slotsState;
+        }
+      }
+    }
+  } catch {
+    // Ignore a broken index and start fresh.
+  }
+  slotsState = {
+    version: 1,
+    nextNumber: 2,
+    active: 'slot-1',
+    slots: [{ id: 'slot-1', name: 'PROJECT 1', savedAt: 0, stats: statsFromProject(null) }]
+  };
+  try {
+    const legacy = localStorage.getItem(PROJECT_STORAGE_KEY);
+    if (legacy) {
+      localStorage.setItem(slotStorageKey('slot-1'), legacy);
+      slotsState.slots[0].savedAt = Date.now();
+      slotsState.slots[0].stats = statsFromProject(JSON.parse(legacy));
+    }
+  } catch {
+    // A corrupt old save simply leaves the first slot empty.
+  }
+  saveSlotsState();
+  return slotsState;
+}
+
+/// A fresh slot id and name: the next number up, never reused.
+function allocateSlot(state) {
+  let n = Math.max(1, state.nextNumber || 1);
+  while (state.slots.some((s) => s.id === `slot-${n}`)) n += 1;
+  state.nextNumber = n + 1;
+  return { id: `slot-${n}`, name: `PROJECT ${n}` };
+}
+
+/// Write the live project into a slot and refresh that slot's card stats.
+function writeSlot(slot) {
+  const data = serializeProject();
+  localStorage.setItem(slotStorageKey(slot.id), JSON.stringify(data));
+  slot.savedAt = Date.now();
+  slot.stats = statsFromProject(data);
+}
+
+/// Put the live project back to a fresh default: the built-in cast and props,
+/// the default stage and a zero high score.
+function resetLiveProject() {
+  characterStore.restore([]);
+  propStore.init(buildBuiltinProps());
+  stageStore.reset();
+  highScore = 0;
+}
+
+/// Every project slot for the projects screen: the active id, the slot limit
+/// and each slot's card data (name, last save time and stats).
+export function listProjectSlots() {
+  const state = ensureSlots();
+  return {
+    active: state.active,
+    max: MAX_PROJECT_SLOTS,
+    slots: state.slots.map((s) => ({
+      id: s.id,
+      name: s.name,
+      savedAt: s.savedAt,
+      stats: { ...s.stats }
+    }))
+  };
+}
+
+/// Create a new project in a fresh slot and switch to it: the live project
+/// goes back to the defaults and is saved into the new slot.
+export function createProjectSlot() {
+  const state = ensureSlots();
+  if (state.slots.length >= MAX_PROJECT_SLOTS) {
+    return { ok: false, error: 'All project slots are full.' };
+  }
+  saveProject();
+  const { id, name } = allocateSlot(state);
+  state.slots.push({ id, name, savedAt: 0, stats: statsFromProject(null) });
+  state.active = id;
+  resetLiveProject();
+  saveProject();
+  saveSlotsState();
+  return { ok: true, id };
+}
+
+/// Copy the active project into a new slot, leaving the current one active.
+export function duplicateProjectSlot() {
+  const state = ensureSlots();
+  if (state.slots.length >= MAX_PROJECT_SLOTS) {
+    return { ok: false, error: 'All project slots are full.' };
+  }
+  saveProject();
+  const current = state.slots.find((s) => s.id === state.active) || state.slots[0];
+  if (!current) return { ok: false, error: 'There is no project to duplicate.' };
+  let json = null;
+  try {
+    json = localStorage.getItem(slotStorageKey(current.id));
+  } catch {
+    json = null;
+  }
+  if (!json) return { ok: false, error: 'Save the project before duplicating it.' };
+  const { id, name } = allocateSlot(state);
+  try {
+    localStorage.setItem(slotStorageKey(id), json);
+  } catch {
+    return { ok: false, error: 'Not enough room to duplicate this project.' };
+  }
+  state.slots.push({ id, name, savedAt: Date.now(), stats: { ...current.stats } });
+  saveSlotsState();
+  return { ok: true, id };
+}
+
+/// Give a slot a new name.
+export function renameProjectSlot(id, name) {
+  const state = ensureSlots();
+  const slot = state.slots.find((s) => s.id === id);
+  if (!slot) return { ok: false, error: 'That project is gone.' };
+  const clean = typeof name === 'string' ? name.trim().slice(0, 24) : '';
+  if (!clean) return { ok: false, error: 'Type a name for the project.' };
+  slot.name = clean;
+  saveSlotsState();
+  return { ok: true };
+}
+
+/// Switch to another slot's project: the current one is saved first, then the
+/// chosen slot is loaded into the live stores.
+export function loadProjectSlot(id) {
+  const state = ensureSlots();
+  const slot = state.slots.find((s) => s.id === id);
+  if (!slot) return { ok: false, error: 'That project is gone.' };
+  if (state.active === id) return { ok: true };
+  saveProject();
+  let raw = null;
+  try {
+    raw = localStorage.getItem(slotStorageKey(id));
+  } catch {
+    raw = null;
+  }
+  if (raw) {
+    try {
+      const result = applyProject(JSON.parse(raw));
+      if (!result.ok) {
+        return { ok: false, error: result.error || 'Could not open that project.' };
+      }
+    } catch {
+      return { ok: false, error: 'Could not open that project.' };
+    }
+  } else {
+    resetLiveProject();
+  }
+  state.active = id;
+  saveProject();
+  saveSlotsState();
+  return { ok: true };
+}
+
+/// Delete a slot and its saved project. Deleting the active project switches
+/// to the first remaining slot; the last remaining slot cannot be deleted.
+export function deleteProjectSlot(id) {
+  const state = ensureSlots();
+  if (state.slots.length <= 1) {
+    return { ok: false, error: 'Keep at least one project.' };
+  }
+  const idx = state.slots.findIndex((s) => s.id === id);
+  if (idx < 0) return { ok: false, error: 'That project is gone.' };
+  state.slots.splice(idx, 1);
+  try {
+    localStorage.removeItem(slotStorageKey(id));
+  } catch {
+    // Nothing to clear.
+  }
+  if (state.active === id) {
+    const next = state.slots[0];
+    state.active = next.id;
+    let applied = false;
+    try {
+      const raw = localStorage.getItem(slotStorageKey(next.id));
+      if (raw) applied = applyProject(JSON.parse(raw)).ok;
+    } catch {
+      applied = false;
+    }
+    if (!applied) resetLiveProject();
+    saveProject();
+  }
+  saveSlotsState();
+  return { ok: true };
+}
+
+/// Save the live project to this device, in the active slot.
 export function saveProject() {
   try {
-    const data = serializeProject();
-    localStorage.setItem(PROJECT_STORAGE_KEY, JSON.stringify(data));
+    const state = ensureSlots();
+    const slot = state.slots.find((s) => s.id === state.active) || state.slots[0];
+    if (!slot) return false;
+    writeSlot(slot);
+    saveSlotsState();
     return true;
   } catch {
     return false;
   }
 }
 
-/// Load the project saved on this device, if there is one.
+/// Load the active slot's project from this device, if it has been saved.
 export function loadProject() {
   try {
-    const raw = localStorage.getItem(PROJECT_STORAGE_KEY);
+    const state = ensureSlots();
+    const slot = state.slots.find((s) => s.id === state.active) || state.slots[0];
+    if (!slot) return false;
+    const raw = localStorage.getItem(slotStorageKey(slot.id));
     if (!raw) return false;
-    const data = JSON.parse(raw);
-    return applyProject(data).ok;
+    return applyProject(JSON.parse(raw)).ok;
   } catch {
     return false;
   }

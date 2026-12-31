@@ -51,11 +51,10 @@ export class Fighter extends Phaser.Physics.Arcade.Sprite {
   /// How far toward the viewer (0 = by the houses, 1 = closest lane) this
   /// fighter is standing.
   depthNorm() {
-    return Phaser.Math.Clamp(
-      (this.groundY - LANE_MIN_Y) / (LANE_MAX_Y - LANE_MIN_Y),
-      0,
-      1
-    );
+    const span = LANE_MAX_Y - LANE_MIN_Y;
+    const t = (this.groundY - LANE_MIN_Y) / span;
+    if (!Number.isFinite(t)) return 0.5;
+    return Phaser.Math.Clamp(t, 0, 1);
   }
 
   /// Apply the depth-based scale (times the character's own size, so bosses
@@ -74,7 +73,8 @@ export class Fighter extends Phaser.Physics.Arcade.Sprite {
   /// step and velocity, freezing diagonal movement.
   moveLane(dy) {
     if (!Number.isFinite(dy) || dy === 0) return false;
-    const next = Phaser.Math.Clamp(this.groundY + dy, LANE_MIN_Y, LANE_MAX_Y);
+    const base = Number.isFinite(this.groundY) ? this.groundY : LANE_MIN_Y;
+    const next = Phaser.Math.Clamp(base + dy, LANE_MIN_Y, LANE_MAX_Y);
     if (Math.abs(next - this.groundY) < 0.001) return false;
     this.groundY = next;
     if (this.grounded) {
@@ -90,7 +90,17 @@ export class Fighter extends Phaser.Physics.Arcade.Sprite {
   }
 
   playFrame(key) {
-    if (this.texture.key !== key) this.setTexture(key);
+    if (this.texture.key === key) return;
+    let next = key;
+    const textures = this.scene && this.scene.textures;
+    if (textures && !textures.exists(next)) {
+      // Never swap to a texture that is not there: a missing frame leaves the
+      // fighter invisible with only its shadow showing.
+      const fallback = this.animSet && this.animSet.idle ? this.animSet.idle[0] : null;
+      if (!fallback || !textures.exists(fallback)) return;
+      next = fallback;
+    }
+    this.setTexture(next);
   }
 
   playLoop(name, timeMs, framesPerSecond) {

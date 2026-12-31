@@ -90,17 +90,43 @@ export function clampFrameCount(value) {
   return Math.max(1, Math.min(FRAME_COUNT, n));
 }
 
+/// True when a sheet frame has at least one drawn pixel, so swapping to that
+/// frame shows the fighter instead of an empty cell.
+function frameHasPixels(char, slot) {
+  if (!char || !char.pixels) return true;
+  const col = slot % GRID_COLS;
+  const row = Math.floor(slot / GRID_COLS);
+  const px = char.pixels;
+  for (let fy = 0; fy < FRAME_H; fy++) {
+    const start = (row * FRAME_H + fy) * SHEET_W + col * FRAME_W;
+    for (let fx = 0; fx < FRAME_W; fx++) {
+      if (px[start + fx]) return true;
+    }
+  }
+  return false;
+}
+
 /// Runtime animation frames for any character, as texture keys per action.
-/// Each character can use fewer than the full sixteen frames; actions whose
-/// slots fall past the character's frame count fall back to its first frame
-/// so a fighter with a short sheet never turns invisible.
+/// Each character can use fewer than the full sixteen frames, and a frame
+/// left empty (never painted or imported) would draw nothing at all, so an
+/// action whose slots fall past the character's frame count or onto an empty
+/// frame falls back to its first drawn frame: a fighter never turns invisible.
 export function framesForCharacter(charId) {
   const char = characters.get(charId) || null;
   const count = char ? clampFrameCount(char.frameCount) : FRAME_COUNT;
   const f = (slot) => frameTextureKey(charId, Math.min(Math.max(0, slot), count - 1));
+  let firstDrawn = 0;
+  for (let slot = 0; slot < count; slot++) {
+    if (!char || frameHasPixels(char, slot)) {
+      firstDrawn = slot;
+      break;
+    }
+  }
+  const drawn = (slot) =>
+    slot >= 0 && slot < count && (!char || frameHasPixels(char, slot));
   const pick = (slots) => {
-    const ok = slots.filter((slot) => slot < count);
-    if (ok.length === 0) return [f(0)];
+    const ok = slots.filter(drawn);
+    if (ok.length === 0) return [f(firstDrawn)];
     return ok.map(f);
   };
   const punch = pick([7, 8]);

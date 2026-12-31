@@ -4,7 +4,7 @@
 // (clear, rain, storm, snow, fog). The preview is drawn on a canvas so it
 // matches the game rendering; PLAYTEST launches the brawl with the stage.
 
-import { STAGE_WIDTH, GROUND_Y, LANE_MIN_Y, LANE_MAX_Y, MAX_WAVE_COUNT } from '../combat.js';
+import { STAGE_WIDTH, GROUND_Y, LANE_MIN_Y, LANE_MAX_Y, MAX_WAVE_COUNT, BREAKABLE } from '../combat.js';
 import { buildBuiltinProps } from '../art/propArt.js';
 import { propStore } from '../props/propStore.js';
 import { renderPropCanvas } from '../props/propRenderer.js';
@@ -576,7 +576,10 @@ export class StageEditorScene extends Phaser.Scene {
     const cols = Math.max(3, Math.min(6, Math.floor((cw + 4) / 58)));
     const rows = 2;
     const headerH = 20;
-    const controlsH = 82;
+    const item = this.selection && this.selection.type === 'prop'
+      ? stageStore.stage.props.find((p) => p.id === this.selection.id)
+      : null;
+    const controlsH = item && item.breakable ? 148 : 116;
     const gap = 4;
     const pageSize = Math.max(1, cols * rows);
     this.propsPageSize = pageSize;
@@ -662,9 +665,6 @@ export class StageEditorScene extends Phaser.Scene {
     }
 
     const ctrlY = cy + ch - controlsH + 8;
-    const item = this.selection && this.selection.type === 'prop'
-      ? stageStore.stage.props.find((p) => p.id === this.selection.id)
-      : null;
     const bw = Math.floor((cw - 8) / 3);
     const bh = 28;
 
@@ -698,6 +698,35 @@ export class StageEditorScene extends Phaser.Scene {
       this.addButton(cx + (bw + 4) * 2, y2, bw, bh, 'DELETE', () => this.deleteSelectedProp(), 9, this.panelContent, {
         fill: 0x2b1418, stroke: 0xfb7185, text: '#fecdd3'
       });
+      // Breakable flag and its hit points: player attacks smash the prop.
+      const y3 = y2 + bh + 4;
+      this.addButton(
+        cx,
+        y3,
+        cw,
+        bh,
+        item.breakable
+          ? `BREAKABLE: ON  HP ${item.health || BREAKABLE.defaultHealth}`
+          : 'BREAKABLE: OFF',
+        () => this.togglePropBreakable(),
+        9,
+        this.panelContent,
+        item.breakable
+          ? { active: true, fill: 0x3b0f1a, stroke: 0xfb7185, text: '#fecdd3' }
+          : null
+      );
+      if (item.breakable) {
+        const y4 = y3 + bh + 4;
+        this.addButton(cx, y4, bw, bh, 'HP -', () => this.adjustPropHealth(-BREAKABLE.step), 9, this.panelContent);
+        this.addButton(cx + bw + 4, y4, bw, bh, 'HP +', () => this.adjustPropHealth(BREAKABLE.step), 9, this.panelContent);
+        this.makeText(
+          cx + (bw + 4) * 2,
+          y4 + bh / 2,
+          `HP ${item.health || BREAKABLE.defaultHealth}`,
+          { fontStyle: 'bold', fontSize: '10px', color: '#fde68a' },
+          this.panelContent
+        ).setOrigin(0, 0.5);
+      }
     } else {
       const prop = propStore.get(this.selectedPropId);
       const placing = this.tool === 'place-prop';
@@ -722,7 +751,7 @@ export class StageEditorScene extends Phaser.Scene {
       this.makeText(
         cx,
         ctrlY + 46,
-        'Tap a placed prop on the stage to move, scale, resize, make solid or delete it.',
+        'Tap a placed prop on the stage to move, scale, resize, make solid, make breakable or delete it.',
         { fontSize: '8px', color: '#64748b', wordWrap: { width: cw }, lineSpacing: 1 },
         this.panelContent
       ).setOrigin(0, 0);
@@ -783,6 +812,30 @@ export class StageEditorScene extends Phaser.Scene {
     } else {
       item.depth = defaultDepthForProp(item.propId);
     }
+    haptic('tick');
+    this.rebuildPanel();
+    this.viewDirty = true;
+  }
+
+  /// Mark the selected prop breakable (or back to ordinary scenery). A
+  /// breakable prop has its own health and is smashed by the player's attacks.
+  togglePropBreakable() {
+    const item = this.selectedProp();
+    if (!item) return;
+    this.pushUndo();
+    item.breakable = !item.breakable;
+    if (!(item.health > 0)) item.health = BREAKABLE.defaultHealth;
+    haptic('tick');
+    this.rebuildPanel();
+    this.viewDirty = true;
+  }
+
+  adjustPropHealth(delta) {
+    const item = this.selectedProp();
+    if (!item) return;
+    this.pushUndo();
+    const base = item.health > 0 ? item.health : BREAKABLE.defaultHealth;
+    item.health = clamp(base + delta, BREAKABLE.minHealth, BREAKABLE.maxHealth);
     haptic('tick');
     this.rebuildPanel();
     this.viewDirty = true;
@@ -1350,6 +1403,26 @@ export class StageEditorScene extends Phaser.Scene {
       ctx.strokeRect(sx - sw / 2, sy - sh / 2, sw, sh);
     }
 
+    // Breakable props are outlined and tagged with their hit points so they
+    // stand out on the stage.
+    for (const item of stage.props || []) {
+      if (!item.breakable) continue;
+      const prop = propStore.get(item.propId);
+      if (!prop) continue;
+      const sc = item.scale || 1;
+      const sx = (item.x - panX) * zoom;
+      const sy = (item.y - STAGE_EDIT_TOP) * zoom;
+      const dw = prop.width * sc * zoom;
+      const dh = prop.height * sc * zoom;
+      const top = sy - dh;
+      ctx.strokeStyle = '#fb7185';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 3]);
+      ctx.strokeRect(sx - dw / 2 - 1, top - 1, dw + 2, dh + 2);
+      ctx.setLineDash([]);
+      this.drawMarkerLabel(ctx, `HP ${item.health || BREAKABLE.defaultHealth}`, sx, top - 6, '#fecdd3');
+    }
+
     const sel = this.selection;
     const start = stage.start;
     if (start) {
@@ -1612,7 +1685,9 @@ export class StageEditorScene extends Phaser.Scene {
       y: clamp(Math.round(wy), 0, LANE_MAX_Y),
       scale: defaultScaleForProp(prop.id),
       depth: defaultDepthForProp(prop.id),
-      solid: false
+      solid: false,
+      breakable: false,
+      health: BREAKABLE.defaultHealth
     };
     stage.props.push(item);
     this.selection = { type: 'prop', id: item.id };

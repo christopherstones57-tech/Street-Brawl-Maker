@@ -9,7 +9,8 @@ import {
   GROUND_Y,
   LANE_MIN_Y,
   LANE_MAX_Y,
-  MAX_WAVE_COUNT
+  MAX_WAVE_COUNT,
+  BREAKABLE
 } from '../combat.js';
 import { propStore } from '../props/propStore.js';
 import { BUILDING_PROP_IDS, ROADSIDE_PROP_IDS } from '../art/propArt.js';
@@ -72,7 +73,9 @@ function createDefaultStage() {
       y: 10,
       scale: 2,
       depth: -50 - (i % 2),
-      solid: false
+      solid: false,
+      breakable: false,
+      health: BREAKABLE.defaultHealth
     });
     cursor += w - 10;
     i++;
@@ -93,7 +96,9 @@ function createDefaultStage() {
           y: isCar ? 62 : 22,
           scale: 2,
           depth: isCar ? -22 : -24,
-          solid: false
+          solid: false,
+          breakable: false,
+          health: BREAKABLE.defaultHealth
         });
       }
       n++;
@@ -110,7 +115,9 @@ function createDefaultStage() {
       y,
       scale: 2,
       depth: laneDepth(y),
-      solid: true
+      solid: true,
+      breakable: false,
+      health: BREAKABLE.defaultHealth
     });
   };
   addSolid('trash-can', 2500, 98);
@@ -232,7 +239,15 @@ export const stageStore = {
         y,
         scale: Math.max(0.5, Math.min(6, finiteNumber(item.scale, 1))),
         depth: Math.max(-140, Math.min(40, finiteNumber(item.depth, -24))),
-        solid
+        solid,
+        breakable: Boolean(item.breakable),
+        health: Math.max(
+          BREAKABLE.minHealth,
+          Math.min(
+            BREAKABLE.maxHealth,
+            Math.round(finiteNumber(item.health, BREAKABLE.defaultHealth))
+          )
+        )
       });
     }
 

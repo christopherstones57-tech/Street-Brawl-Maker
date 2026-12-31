@@ -5,6 +5,7 @@
 
 import {
   ATTACKS,
+  BREAKABLE,
   COMBO,
   DAWDLE,
   ENEMY,
@@ -40,6 +41,48 @@ import { Player } from '../entities/Player.js';
 import { haptic } from '../haptics.js';
 
 const WAVE_TRIGGER_AHEAD = 190;
+
+/// Pickup textures for breakable props: a white medkit with a red cross and a
+/// gold star. Drawn once and reused for every run.
+function ensurePickupTextures(scene) {
+  if (!scene.textures.exists('pickup-medkit')) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 26;
+    canvas.height = 26;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(3, 6, 20, 17);
+    ctx.fillStyle = '#e11d48';
+    ctx.fillRect(11, 9, 4, 11);
+    ctx.fillRect(8, 12, 10, 5);
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(3, 6, 20, 17);
+    scene.textures.addCanvas('pickup-medkit', canvas);
+  }
+  if (!scene.textures.exists('pickup-star')) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 26;
+    canvas.height = 26;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fde047';
+    ctx.strokeStyle = '#7c2d12';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let i = 0; i < 10; i++) {
+      const r = i % 2 === 0 ? 11 : 5;
+      const a = -Math.PI / 2 + (i * Math.PI) / 5;
+      const px = 13 + Math.cos(a) * r;
+      const py = 14 + Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    scene.textures.addCanvas('pickup-star', canvas);
+  }
+}
 
 export class BrawlScene extends Phaser.Scene {
   constructor() {
@@ -191,6 +234,8 @@ export class BrawlScene extends Phaser.Scene {
       .setDepth(-31);
 
     // Placed street props and solid obstacles, rendered by depth.
+    this.breakables = [];
+    this.pickups = [];
     const props = [...(stage.props || [])].sort((a, b) => a.depth - b.depth);
     for (const item of props) {
       const prop = propStore.get(item.propId);
@@ -202,14 +247,32 @@ export class BrawlScene extends Phaser.Scene {
         .setOrigin(0.5, 1)
         .setScale(scale)
         .setDepth(depth);
+      let fp = null;
+      let zone = null;
       if (item.solid) {
-        const fp = obstacleFootprint(prop, item);
-        const zone = this.add.rectangle(fp.x, fp.y, fp.w, fp.h, 0x000000, 0);
+        fp = obstacleFootprint(prop, item);
+        zone = this.add.rectangle(fp.x, fp.y, fp.w, fp.h, 0x000000, 0);
         this.physics.add.existing(zone, true);
         this.obstacleGroup.add(zone);
         this.solidRects.push(fp);
       }
       sprite.setData('stageItemId', item.id);
+      if (item.breakable) {
+        const w = prop.width * scale;
+        const h = prop.height * scale;
+        const maxHealth = Math.max(1, Math.round(item.health || BREAKABLE.defaultHealth));
+        this.breakables.push({
+          item,
+          prop,
+          sprite,
+          zone,
+          footprint: fp,
+          box: { x: item.x - w / 2, y: item.y - h, w, h },
+          maxHealth,
+          health: maxHealth,
+          broken: false
+        });
+      }
     }
   }
 
@@ -419,6 +482,7 @@ export class BrawlScene extends Phaser.Scene {
     this.phase = 'playing';
     this.paused = false;
     this.ignoreActionsUntil = this.time.now + 200;
+    this.resetBreakables();
 
     this.physics.world.resume();
     const start = this.stage.start || { x: 220, y: GROUND_Y };
@@ -668,6 +732,7 @@ export class BrawlScene extends Phaser.Scene {
     if (!enemy || enemy.state === 'dead' || !enemy.body || !enemy.body.enable) return;
     const halfView = (this.layout ? this.layout.viewW : 560) / 2;
     const limit = Math.max(160, halfView - 44);
+    if (!Number.isFinite(enemy.groundY)) enemy.groundY = this.player.groundY;
     const lane = Phaser.Math.Clamp(enemy.groundY, LANE_MIN_Y, LANE_MAX_Y);
     let x;
 
@@ -761,6 +826,7 @@ export class BrawlScene extends Phaser.Scene {
 
     this.updateThrows(time, delta);
     this.resolveAttacks(time);
+    this.updatePickups();
   }
 
   /// With no enemies left the player is expected to move on along the street.
@@ -804,6 +870,178 @@ export class BrawlScene extends Phaser.Scene {
     if (this.moveOnNotice === show) return;
     this.moveOnNotice = show;
     this.emitHud();
+  }
+
+  /// Put every breakable prop back together and clear the pickups: broken
+  /// props only stay broken until the run restarts.
+  resetBreakables() {
+    for (const pickup of this.pickups || []) {
+      if (pickup.sprite && !pickup.sprite.isDestroyed) {
+        this.tweens.killTweensOf(pickup.sprite);
+        pickup.sprite.destroy();
+      }
+    }
+    this.pickups = [];
+    for (const entry of this.breakables || []) {
+      entry.broken = false;
+      entry.health = entry.maxHealth;
+      if (entry.sprite && !entry.sprite.isDestroyed) {
+        entry.sprite.setVisible(true).clearTint().setAlpha(1);
+      }
+      if (entry.zone && entry.zone.body) entry.zone.body.enable = true;
+      if (entry.footprint && !this.solidRects.includes(entry.footprint)) {
+        this.solidRects.push(entry.footprint);
+      }
+    }
+  }
+
+  /// A player attack has connected with a breakable prop: take its health
+  /// down and smash it when it runs out.
+  hitBreakable(entry, def) {
+    entry.health -= def.damage;
+    entry.sprite.setTint(0xffffff);
+    entry.sprite.setTintMode(Phaser.TintModes.FILL);
+    this.time.delayedCall(70, () => {
+      if (entry.sprite && !entry.sprite.isDestroyed && entry.sprite.active) {
+        entry.sprite.clearTint();
+      }
+    });
+    playSfx('hit');
+    haptic('tick');
+    this.spawnHit(entry.item.x, entry.item.y - entry.box.h * 0.55, false);
+    if (entry.health <= 0) this.breakProp(entry);
+  }
+
+  /// The prop shatters: it bursts into debris, stops blocking the street and
+  /// sometimes leaves a pickup behind.
+  breakProp(entry) {
+    entry.broken = true;
+    entry.health = 0;
+    entry.sprite.setVisible(false);
+    if (entry.zone && entry.zone.body) entry.zone.body.enable = false;
+    if (entry.footprint) {
+      const idx = this.solidRects.indexOf(entry.footprint);
+      if (idx >= 0) this.solidRects.splice(idx, 1);
+    }
+    this.spawnDebris(entry);
+    playSfx('ko');
+    haptic('impact');
+    this.cameras.main.shake(140, 0.008);
+    if (Math.random() < BREAKABLE.dropChance) this.dropPickup(entry);
+  }
+
+  /// A burst of little pieces in the prop's own colours flying out and fading.
+  spawnDebris(entry) {
+    const palette = [];
+    if (entry.prop && entry.prop.palette) {
+      for (let i = 1; i < entry.prop.palette.length; i++) {
+        const hex = entry.prop.palette[i];
+        if (typeof hex === 'string' && /^#[0-9a-f]{6}$/i.test(hex)) {
+          palette.push(parseInt(hex.slice(1), 16));
+        }
+      }
+    }
+    const baseX = entry.item.x;
+    const baseY = entry.item.y - entry.box.h * 0.45;
+    for (let i = 0; i < 10; i++) {
+      const color =
+        palette.length > 0
+          ? palette[Math.floor(Math.random() * palette.length)]
+          : 0x9ca3af;
+      const size = Phaser.Math.Between(4, 9);
+      const bit = this.add
+        .rectangle(
+          baseX + Phaser.Math.Between(-Math.round(entry.box.w * 0.3), Math.round(entry.box.w * 0.3)),
+          baseY + Phaser.Math.Between(-Math.round(entry.box.h * 0.25), Math.round(entry.box.h * 0.25)),
+          size,
+          size,
+          color,
+          1
+        )
+        .setDepth(40);
+      this.tweens.add({
+        targets: bit,
+        x: bit.x + Phaser.Math.Between(-70, 70),
+        y: bit.y + Phaser.Math.Between(40, 110),
+        angle: Phaser.Math.Between(-220, 220),
+        alpha: 0,
+        duration: Phaser.Math.Between(380, 620),
+        ease: 'Quad.easeOut',
+        onComplete: () => bit.destroy()
+      });
+    }
+  }
+
+  /// Leave a pickup where the prop stood: a medkit or a star, bobbing on the
+  /// walkable lane so walking over it collects it.
+  dropPickup(entry) {
+    ensurePickupTextures(this);
+    const kind = Math.random() < 0.5 ? 'medkit' : 'star';
+    const x = Phaser.Math.Clamp(entry.item.x, 70, STAGE_WIDTH - 70);
+    const y = Phaser.Math.Clamp(entry.item.y, LANE_MIN_Y + 8, LANE_MAX_Y - 8);
+    const key = kind === 'medkit' ? 'pickup-medkit' : 'pickup-star';
+    const sprite = this.add.image(x, y - 18, key).setDepth(42);
+    this.tweens.add({
+      targets: sprite,
+      y: y - 26,
+      duration: 620,
+      yoyo: true,
+      repeat: -1,
+      ease: 'Sine.easeInOut'
+    });
+    this.pickups.push({ kind, x, y, sprite });
+  }
+
+  updatePickups() {
+    if (!this.pickups || this.pickups.length === 0) return;
+    for (let i = this.pickups.length - 1; i >= 0; i--) {
+      const pickup = this.pickups[i];
+      if (Math.abs(this.player.x - pickup.x) > 26) continue;
+      if (Math.abs(this.player.groundY - pickup.y) > 30) continue;
+      this.collectPickup(pickup, i);
+    }
+  }
+
+  collectPickup(pickup, index) {
+    this.pickups.splice(index, 1);
+    if (pickup.sprite && !pickup.sprite.isDestroyed) {
+      this.tweens.killTweensOf(pickup.sprite);
+      pickup.sprite.destroy();
+    }
+    playSfx('click');
+    haptic('tick');
+    if (pickup.kind === 'medkit') {
+      this.player.health = Math.min(
+        this.player.maxHealth,
+        this.player.health + BREAKABLE.medkitHeal
+      );
+      this.popupText(pickup.x, pickup.y - 40, `+${BREAKABLE.medkitHeal} HEALTH`, '#86efac');
+      this.emitHud();
+    } else {
+      this.addScore(BREAKABLE.starScore, pickup.x, pickup.y - 40, true);
+    }
+  }
+
+  popupText(x, y, label, color) {
+    const popup = this.add
+      .text(x, y, label, {
+        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontStyle: 'bold',
+        fontSize: '18px',
+        color,
+        stroke: '#1b1420',
+        strokeThickness: 4
+      })
+      .setOrigin(0.5)
+      .setDepth(60);
+    this.tweens.add({
+      targets: popup,
+      y: y - 34,
+      alpha: 0,
+      duration: 720,
+      ease: 'Quad.easeOut',
+      onComplete: () => popup.destroy()
+    });
   }
 
   /// The nearest enemy close enough to grab: adjacent along the street and on
@@ -972,6 +1210,16 @@ export class BrawlScene extends Phaser.Scene {
         );
         if (result.ko) this.onEnemyKO(enemy, heavy);
         if (this.player.state === 'dead') break;
+      }
+
+      // Player attacks also smash the breakable props they connect with.
+      if (this.player.state !== 'dead') {
+        for (const entry of this.breakables || []) {
+          if (entry.broken || playerAttack.hitSet.has(entry)) continue;
+          if (!boxesOverlap(playerAttack.box, entry.box)) continue;
+          playerAttack.hitSet.add(entry);
+          this.hitBreakable(entry, playerAttack.def);
+        }
       }
     }
 
