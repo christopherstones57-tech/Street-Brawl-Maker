@@ -53,7 +53,8 @@ export const ENEMY = {
 export const MAX_WAVE_COUNT = 20;
 export const MAX_WAVE_BOSSES = 1;
 export const WAVE_SIZE = MAX_WAVE_COUNT;
-export const MAX_ACTIVE_ENEMIES = 2;
+// Up to six enemies fight on screen at the same time.
+export const MAX_ACTIVE_ENEMIES = 6;
 
 export const ATTACKS = {
   punch: {
@@ -141,10 +142,10 @@ export const BREAKABLE = {
 export const BOSS_SPECIAL = {
   windupMs: 950,
   triggerRangeX: 430,
-  firstMin: 2600,
-  firstMax: 4200,
-  cooldownMin: 5200,
-  cooldownMax: 7600,
+  firstMin: 2200,
+  firstMax: 3600,
+  cooldownMin: 4200,
+  cooldownMax: 6200,
   dashSpeed: 600,
   dashMs: 820,
   dashHitRangeX: 46,
@@ -164,7 +165,43 @@ export const BOSS_SPECIAL = {
   aloneFirstMax: 1700,
   aloneCooldownMin: 2300,
   aloneCooldownMax: 3800,
-  aloneAttackCooldownMul: 0.55
+  aloneAttackCooldownMul: 0.55,
+  // When a boss is getting beaten easily (far less health than the player, or
+  // taking a run of hits), it gets desperate: shorter waits, a wider trigger
+  // range and a quicker wind-up.
+  beatenFirstMin: 800,
+  beatenFirstMax: 1600,
+  beatenTriggerRangeX: 640,
+  beatenCooldownMul: 0.5,
+  beatenWindupMul: 0.75
+};
+
+// Regular enemy specials: a shorter, weaker version of the boss moves, used
+// rarely while an enemy is holding its own and far more often when it is
+// getting beaten easily (far less health than the player or taking a run of
+// hits). Heavier enemies slam a short shockwave; everyone else dashes.
+export const ENEMY_SPECIAL = {
+  windupMs: 800,
+  triggerRangeX: 250,
+  firstMin: 4200,
+  firstMax: 6800,
+  cooldownMin: 5600,
+  cooldownMax: 8600,
+  dashSpeed: 450,
+  dashMs: 540,
+  dashHitRangeX: 40,
+  dashDamageMul: 0.9,
+  slamDamageMul: 1,
+  slamRecoverMs: 360,
+  shockwaveSpeed: 350,
+  shockwaveRange: 230,
+  shockwaveHalfW: 16,
+  laneTolerance: 22,
+  beatenFirstMin: 900,
+  beatenFirstMax: 1800,
+  beatenTriggerRangeX: 430,
+  beatenCooldownMul: 0.4,
+  beatenWindupMul: 0.8
 };
 
 // Combo counter: hits chained inside the window keep the counter rising, and

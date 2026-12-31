@@ -10,6 +10,7 @@ import {
   ENEMY,
   THROW,
   BOSS_SPECIAL,
+  ENEMY_SPECIAL,
   STAGE_WIDTH,
   LANE_MIN_Y,
   LANE_MAX_Y,
@@ -18,6 +19,12 @@ import {
 import { framesForCharacter } from '../characters/characterStore.js';
 import { enemyProfile } from '../characters/roster.js';
 import { playSfx } from '../audio/sfx.js';
+import {
+  actionHabit,
+  counterReadiness,
+  readSkill,
+  specialCooldownMul
+} from '../ai/playerMemory.js';
 import { Fighter } from './Fighter.js';
 
 const PLAYER_ATTACK_STATES = new Set([
@@ -71,6 +78,10 @@ export class Enemy extends Fighter {
     this.retreatDuration = 0;
     this.retreatDirX = 1;
     this.retreatTargetY = this.groundY;
+    this.retreatBoost = 1;
+    this.lastSeenPlayerState = null;
+    this.playerActionIsNew = false;
+    this.nextGrabCheckAt = 0;
     this.nextDodgeAt = 0;
     this.avoidLaneDir = 0;
     this.avoidObstacle = null;
@@ -80,15 +91,22 @@ export class Enemy extends Fighter {
     this.throwHitSet = new Set();
     this.downDuration = 850;
     this.flankSide = 0;
-    this.specialMoves = this.isBoss
-      ? Array.isArray(profile.specialMoves) && profile.specialMoves.length > 0
+    // Every enemy has a special move: bosses use their own pattern, heavier
+    // street enemies slam the ground and the rest dash across the lane.
+    const tier = Number(profile.tier) || 1;
+    this.specialMoves =
+      Array.isArray(profile.specialMoves) && profile.specialMoves.length > 0
         ? profile.specialMoves
-        : ['slam']
-      : [];
+        : this.isBoss
+          ? ['slam']
+          : tier >= 13
+            ? ['slam']
+            : ['dash'];
     this.specialIndex = 0;
     this.specialMove = null;
     this.specialCooldownUntil = 0;
     this.specialArmed = false;
+    this.specialWindupMs = 0;
     this.dashDir = 1;
     this.dashHit = false;
 
@@ -261,7 +279,7 @@ export class Enemy extends Fighter {
     return Phaser.Math.Clamp(this.groundY + away, LANE_MIN_Y + 4, LANE_MAX_Y - 4);
   }
 
-  beginRetreat(time, player, duration) {
+  beginRetreat(time, player, duration, boost = 1) {
     const awayX = player ? this.x - player.x : this.facing;
     this.retreatDirX = awayX >= 0 ? 1 : -1;
     if (this.x < 84 && this.retreatDirX < 0) this.retreatDirX = 1;
@@ -275,6 +293,7 @@ export class Enemy extends Fighter {
     this.retreatTargetY = Phaser.Math.Clamp(target, LANE_MIN_Y + 4, LANE_MAX_Y - 4);
     this.retreatDuration = duration;
     this.retreatUntil = time + duration;
+    this.retreatBoost = Math.max(1, boost);
     this.state = 'retreat';
     this.stateTime = 0;
     this.attackCooldownUntil = Math.max(this.attackCooldownUntil, time + 360);
@@ -284,6 +303,7 @@ export class Enemy extends Fighter {
     if (!player || player.state === 'dead') {
       this.state = 'chase';
       this.stateTime = 0;
+      this.retreatBoost = 1;
       this.setVelocityX(0);
       return;
     }
@@ -291,6 +311,7 @@ export class Enemy extends Fighter {
     if (Math.abs(this.x - player.x) > 220) {
       this.state = 'chase';
       this.stateTime = 0;
+      this.retreatBoost = 1;
       this.setVelocityX(0);
       this.attackCooldownUntil = Math.max(this.attackCooldownUntil, time + 180);
       return;
@@ -300,13 +321,16 @@ export class Enemy extends Fighter {
       this.retreatDirX *= -1;
     }
 
+    const boost = this.retreatBoost || 1;
     const dy = this.retreatTargetY - this.groundY;
     if (Math.abs(dy) > 3) {
-      const step = Math.sign(dy) * Math.min(Math.abs(dy), this.profile.retreatDepthSpeed * (delta / 1000));
+      const step =
+        Math.sign(dy) *
+        Math.min(Math.abs(dy), this.profile.retreatDepthSpeed * boost * (delta / 1000));
       this.moveLane(step);
     }
 
-    const vx = this.retreatDirX * this.profile.retreatSpeed;
+    const vx = this.retreatDirX * this.profile.retreatSpeed * boost;
     this.setVelocityX(vx);
     this.setFacing(player.x >= this.x ? 1 : -1);
     this.playLoop('run', this.stateTime, 9);
@@ -314,11 +338,17 @@ export class Enemy extends Fighter {
     if (this.stateTime >= this.retreatDuration || time >= this.retreatUntil) {
       this.state = 'chase';
       this.stateTime = 0;
+      this.retreatBoost = 1;
       this.setVelocityX(0);
       this.hitStreak = 0;
+      // A clean dodge sets up a quick answer: the more the enemies have
+      // learnt about the player, the sooner they swing back after dodging.
+      const read = counterReadiness();
+      const cdMin = Math.round(260 * (1 - 0.55 * read));
+      const cdMax = Math.round(460 * (1 - 0.55 * read));
       this.attackCooldownUntil = Math.max(
         this.attackCooldownUntil,
-        time + Phaser.Math.Between(260, 460)
+        time + Phaser.Math.Between(Math.max(80, cdMin), Math.max(120, cdMax))
       );
     }
   }
@@ -355,23 +385,50 @@ export class Enemy extends Fighter {
     return this.state === 'specialWindup';
   }
 
-  /// Begin a boss special: a flashing wind-up first, then the next move in
-  /// the boss's fixed pattern (a dash across the lane or a ground slam).
-  startBossSpecial(player, time) {
+  /// The special-move numbers this enemy uses: the boss tuning for bosses,
+  /// the lighter street-enemy tuning for everyone else.
+  specialTuning() {
+    return this.isBoss ? BOSS_SPECIAL : ENEMY_SPECIAL;
+  }
+
+  /// True when this enemy is getting beaten easily: it has far less health
+  /// left than the player, or it is taking a run of hits without a break.
+  /// Desperate enemies fire their special moves far more often.
+  beingBeatenBy(player, time) {
+    if (!player || player.state === 'dead') return false;
+    const myFrac = this.health / Math.max(1, this.maxHealth);
+    const playerFrac = player.health / Math.max(1, player.maxHealth || 100);
+    if (myFrac <= 0.55 && playerFrac - myFrac >= 0.2) return true;
+    return this.hitStreak >= 3 && time - this.lastHitAt <= 2400;
+  }
+
+  /// Begin a special: a flashing wind-up first, then the next move in the
+  /// enemy's pattern (a dash across the lane or a ground slam).
+  startSpecial(player, time, beaten = false, alone = false) {
     if (!this.specialMoves || this.specialMoves.length === 0) return;
+    const cfg = this.specialTuning();
     this.specialMove = this.specialMoves[this.specialIndex % this.specialMoves.length];
     this.specialIndex += 1;
     this.state = 'specialWindup';
     this.stateTime = 0;
     this.setVelocityX(0);
     if (player) this.setFacing(player.x >= this.x ? 1 : -1);
-    this.specialCooldownUntil =
-      time +
-      (this.aloneInWave()
-        ? Phaser.Math.Between(BOSS_SPECIAL.aloneCooldownMin, BOSS_SPECIAL.aloneCooldownMax)
-        : Phaser.Math.Between(BOSS_SPECIAL.cooldownMin, BOSS_SPECIAL.cooldownMax));
+    const baseMin = alone && cfg.aloneCooldownMin ? cfg.aloneCooldownMin : cfg.cooldownMin;
+    const baseMax = alone && cfg.aloneCooldownMax ? cfg.aloneCooldownMax : cfg.cooldownMax;
+    // Enemies special more often in general, and the more they have learnt
+    // about the player (and the more beaten they are) the sooner they fire.
+    const read = readSkill();
+    const mul = (beaten ? cfg.beatenCooldownMul : 1) * specialCooldownMul();
+    const floor = this.isBoss ? 1400 : 1800;
+    const cdMin = Math.max(floor, Math.round(baseMin * mul));
+    const cdMax = Math.max(cdMin + 400, Math.round(baseMax * mul));
+    this.specialCooldownUntil = time + Phaser.Math.Between(cdMin, cdMax);
+    this.specialWindupMs = Math.round(
+      cfg.windupMs * (beaten ? cfg.beatenWindupMul : 1) * (1 - 0.15 * read)
+    );
     this.playFrame(this.animSet.windup[0]);
     playSfx('bossCharge');
+    if (!this.isBoss && this.scene.onEnemyWindup) this.scene.onEnemyWindup(this);
   }
 
   updateSpecialWindup(time, delta, player) {
@@ -384,7 +441,7 @@ export class Enemy extends Fighter {
       this.stateTime = 0;
       return;
     }
-    if (this.stateTime < BOSS_SPECIAL.windupMs) return;
+    if (this.stateTime < this.specialWindupMs) return;
     this.clearTint();
     if (this.specialMove === 'dash') this.startBossDash(player);
     else this.startBossSlam(player);
@@ -398,18 +455,19 @@ export class Enemy extends Fighter {
     this.setFacing(this.dashDir);
     playSfx('bossDash');
     if (this.scene && this.scene.cameras && this.scene.cameras.main) {
-      this.scene.cameras.main.shake(140, 0.006);
+      this.scene.cameras.main.shake(140, this.isBoss ? 0.006 : 0.004);
     }
   }
 
   updateSpecialDash(time, delta, player) {
-    this.setVelocityX(this.dashDir * BOSS_SPECIAL.dashSpeed);
+    const cfg = this.specialTuning();
+    this.setVelocityX(this.dashDir * cfg.dashSpeed);
     this.playLoop('run', this.stateTime, 12);
     const atWall =
       (this.dashDir < 0 && this.x <= 80) ||
       (this.dashDir > 0 && this.x >= STAGE_WIDTH - 80);
     if (
-      this.stateTime >= BOSS_SPECIAL.dashMs ||
+      this.stateTime >= cfg.dashMs ||
       atWall ||
       !player ||
       player.state === 'dead'
@@ -430,15 +488,16 @@ export class Enemy extends Fighter {
     this.playFrame(this.animSet.strike[0]);
     if (this.scene && this.scene.spawnBossShockwave) this.scene.spawnBossShockwave(this);
     if (this.scene && this.scene.cameras && this.scene.cameras.main) {
-      this.scene.cameras.main.shake(280, 0.014);
+      this.scene.cameras.main.shake(280, this.isBoss ? 0.014 : 0.008);
     }
     playSfx('bossSlam');
   }
 
   updateSpecialSlam(time, delta, player) {
+    const cfg = this.specialTuning();
     this.setVelocityX(0);
     this.playFrame(this.animSet.strike[0]);
-    if (this.stateTime >= BOSS_SPECIAL.slamRecoverMs) {
+    if (this.stateTime >= cfg.slamRecoverMs) {
       this.state = 'chase';
       this.stateTime = 0;
       this.attackCooldownUntil = Math.max(this.attackCooldownUntil, time + 360);
@@ -452,6 +511,15 @@ export class Enemy extends Fighter {
 
   update(time, delta, player) {
     this.stateTime += delta;
+
+    // Remember which player state was showing last frame so a dodge roll
+    // happens once per new player action, not every frame of the same swing.
+    if (player) {
+      this.playerActionIsNew = player.state !== this.lastSeenPlayerState;
+      this.lastSeenPlayerState = player.state;
+    } else {
+      this.playerActionIsNew = false;
+    }
 
     if (this.state === 'dead') {
       this.updateShadow();
@@ -523,10 +591,17 @@ export class Enemy extends Fighter {
           this.profile.attackCooldownMin,
           this.profile.attackCooldownMax
         );
-        // A boss left without any other baddies swings again sooner.
+        // A boss left without any other baddies swings again sooner, and the
+        // better the enemies have read the player the faster they swing back.
         const aloneBoss = this.isBoss && this.aloneInWave();
+        const readNow = readSkill();
         this.attackCooldownUntil =
-          time + Math.round(cd * (aloneBoss ? BOSS_SPECIAL.aloneAttackCooldownMul : 1));
+          time +
+          Math.round(
+            cd *
+              (aloneBoss ? BOSS_SPECIAL.aloneAttackCooldownMul : 1) *
+              (1 - 0.22 * readNow)
+          );
       }
       this.updateShadow();
       return;
@@ -557,33 +632,62 @@ export class Enemy extends Fighter {
       return;
     }
 
-    // Bosses charge up a special move every so often: a flashing wind-up,
+    // Enemies charge up a special move every so often: a flashing wind-up,
     // then a dash across the lane or a ground slam. A boss left without any
-    // other baddies gets restless and fires its specials much more often.
+    // other baddies gets restless, any enemy that is getting beaten easily
+    // gets desperate, and the more they have learnt about the player's
+    // repeated moves the more often and more reliably they fire a special:
+    // they wait until the player is on the ground (both moves hit grounded
+    // fighters) and not in an invulnerable special.
     const alone = this.isBoss && this.aloneInWave();
-    if (this.isBoss) {
+    const beaten = this.beingBeatenBy(player, time);
+    if (this.specialMoves.length > 0) {
+      const cfg = this.specialTuning();
+      const read = readSkill();
+      const learnedMul = specialCooldownMul();
       if (!this.specialArmed) {
         this.specialArmed = true;
+        const firstMin =
+          (beaten ? cfg.beatenFirstMin : alone ? cfg.aloneFirstMin : cfg.firstMin) * learnedMul;
+        const firstMax =
+          (beaten ? cfg.beatenFirstMax : alone ? cfg.aloneFirstMax : cfg.firstMax) * learnedMul;
         this.specialCooldownUntil =
           time +
-          (alone
-            ? Phaser.Math.Between(BOSS_SPECIAL.aloneFirstMin, BOSS_SPECIAL.aloneFirstMax)
-            : Phaser.Math.Between(BOSS_SPECIAL.firstMin, BOSS_SPECIAL.firstMax));
-      } else if (
-        alone &&
-        this.specialCooldownUntil > time + BOSS_SPECIAL.aloneCooldownMax
-      ) {
-        // Left on its own: cut any long wait short so the next special comes soon.
-        this.specialCooldownUntil =
-          time + Phaser.Math.Between(BOSS_SPECIAL.aloneFirstMin, BOSS_SPECIAL.aloneFirstMax);
+          Phaser.Math.Between(
+            Math.max(600, Math.round(firstMin)),
+            Math.max(900, Math.round(firstMax))
+          );
+      } else if (beaten || alone) {
+        // Getting beaten or left on its own: cut any long wait short so the
+        // next special comes soon.
+        const soonMax =
+          (beaten ? cfg.beatenFirstMax : cfg.aloneFirstMax) * learnedMul;
+        if (this.specialCooldownUntil > time + soonMax) {
+          const soonMin =
+            (beaten ? cfg.beatenFirstMin : cfg.aloneFirstMin) * learnedMul;
+          this.specialCooldownUntil =
+            time +
+            Phaser.Math.Between(
+              Math.max(600, Math.round(soonMin)),
+              Math.max(900, Math.round(soonMax))
+            );
+        }
       }
+      const baseRange = beaten
+        ? cfg.beatenTriggerRangeX
+        : alone
+          ? cfg.aloneTriggerRangeX
+          : cfg.triggerRangeX;
+      // Reading the player widens the range they will start a special from.
+      const range = baseRange * (1 + 0.35 * read);
       if (
         time >= this.specialCooldownUntil &&
         this.entered &&
-        Math.abs(player.x - this.x) <=
-          (alone ? BOSS_SPECIAL.aloneTriggerRangeX : BOSS_SPECIAL.triggerRangeX)
+        player.grounded &&
+        player.state !== 'special' &&
+        Math.abs(player.x - this.x) <= range
       ) {
-        this.startBossSpecial(player, time);
+        this.startSpecial(player, time, beaten, alone);
         this.updateShadow();
         return;
       }
@@ -596,22 +700,57 @@ export class Enemy extends Fighter {
     const speedMul = alone ? BOSS_SPECIAL.aloneSpeedMul : 1;
     if (dist > 4) this.setFacing(dx >= 0 ? 1 : -1);
 
-    // A nearby swing makes an enemy that has not just been hit step back, so
-    // a punched enemy stays put instead of dodging out of the next hit.
+    // Learned defence. A nearby swing makes an enemy that has not just been
+    // hit step back so a punched enemy stays put instead of dodging out of
+    // the next hit — but the more the enemies have learnt about the player
+    // (and the more the player repeats one move), the wider their dodge
+    // range, the more often they read the attack, the faster the sidestep
+    // and the sooner they can dodge again. Against a repeated flying kick
+    // they burst sideways out of its lane; against a grab-heavy player they
+    // slip away before the grab lands. Bosses dodge too once they have
+    // learnt the player's favourite attack.
     const playerAttacking = PLAYER_ATTACK_STATES.has(player.state);
-    if (
-      playerAttacking &&
-      dist < 96 &&
-      laneGap <= 28 &&
-      time >= this.nextDodgeAt &&
-      !this.recentlyHit(time) &&
-      Math.random() < 0.35 &&
-      !this.isBoss
-    ) {
-      this.nextDodgeAt = time + Phaser.Math.Between(900, 1600);
-      this.beginRetreat(time, player, Phaser.Math.Between(320, 440));
-      this.updateShadow();
-      return;
+    const read = readSkill();
+    const grabHabit = actionHabit('grab');
+    const grabThreat =
+      !playerAttacking &&
+      grabHabit >= 0.3 &&
+      dist < 72 &&
+      laneGap <= 24 &&
+      player.state !== 'hurt' &&
+      player.state !== 'dead' &&
+      time >= this.nextGrabCheckAt;
+    if (grabThreat) {
+      this.nextGrabCheckAt = time + 420;
+    }
+    const dodgeReach = 96 + 34 * read;
+    const canDodge =
+      time >= this.nextDodgeAt && !this.recentlyHit(time) && player.state !== 'special';
+    if (canDodge && (grabThreat || (playerAttacking && this.playerActionIsNew && dist < dodgeReach && laneGap <= 30))) {
+      const move = playerAttacking ? player.state : 'grab';
+      const habit = actionHabit(move);
+      const base = this.isBoss ? 0.12 : 0.32;
+      const chance = Math.min(0.92, base + 0.45 * read + 0.3 * habit + (grabThreat ? 0.15 : 0));
+      if (Math.random() < chance) {
+        const flyingRead =
+          move === 'flyingKick' ||
+          (move === 'jump' && actionHabit('flyingKick') >= 0.35);
+        const specialRead = move === 'special';
+        const boost = (flyingRead ? 2.8 : 1.4) + 1.0 * read + (specialRead ? 0.5 : 0);
+        const baseDuration = specialRead ? 520 : flyingRead ? 420 : 360;
+        const duration = Math.round(
+          Phaser.Math.Between(baseDuration, baseDuration + 160) * (1 + 0.3 * read)
+        );
+        this.nextDodgeAt = time + Phaser.Math.Between(700, 1300) * (1 - 0.5 * read);
+        this.beginRetreat(time, player, duration, boost);
+        // A clean dodge sets up a quick answer once the retreat ends.
+        this.attackCooldownUntil = Math.min(
+          this.attackCooldownUntil,
+          time + duration + Math.round(160 * (1 - 0.5 * read))
+        );
+        this.updateShadow();
+        return;
+      }
     }
 
     // Surrounding: the scene hands every enemy a side of the player to flank
@@ -715,6 +854,17 @@ export class Enemy extends Fighter {
       this.state = 'chase';
       this.stateTime = 0;
     }
+    // Learned timing: the more the enemies have read the player, the sooner
+    // they swing during the recovery of a player attack that is ending.
+    const playerRecovering =
+      (player.state === 'punch' && player.stateTime > ATTACKS.punch.activeEnd) ||
+      (player.state === 'kick' && player.stateTime > ATTACKS.kick.activeEnd) ||
+      (player.state === 'special' && player.stateTime > ATTACKS.special.activeEnd) ||
+      player.state === 'flyingKick';
+    const punishMs = Math.round(160 + 420 * read);
+    const canSwingNow =
+      time + (playerRecovering ? punishMs : 0) >= this.attackCooldownUntil &&
+      this.canStartAttack();
     if (alone) {
       // The last baddie left does not stand around: the boss circles to
       // another lane and keeps shifting in and out of swing range until it
@@ -737,7 +887,7 @@ export class Enemy extends Fighter {
       const drift = dist < want - 6 ? -Math.sign(dx) : dist > want + 8 ? Math.sign(dx) : 0;
       const vx = drift * this.profile.speed * 0.7 * speedMul;
       this.setVelocityX(vx);
-      if (time >= this.attackCooldownUntil && this.canStartAttack()) {
+      if (canSwingNow) {
         this.setVelocityX(0);
         this.startAttack(player);
       } else if (Math.abs(vx) > 1 || movedY) {
@@ -749,7 +899,7 @@ export class Enemy extends Fighter {
       return;
     }
     this.setVelocityX(0);
-    if (time >= this.attackCooldownUntil && this.canStartAttack()) {
+    if (canSwingNow) {
       this.startAttack(player);
     } else {
       this.playLoop('idle', this.stateTime, 2.2);

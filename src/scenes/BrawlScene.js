@@ -37,12 +37,31 @@ import { readGamepad } from '../gamepad.js';
 import { startMusic, setMusicPaused } from '../audio/music.js';
 import { playSfx } from '../audio/sfx.js';
 import { submitScore, getHighScore, getDifficulty } from '../project/projectStore.js';
+import {
+  rememberPlayerAction,
+  rememberPlayerHit,
+  rememberPlayerMiss,
+  readSkill
+} from '../ai/playerMemory.js';
 import { computeLayout } from '../layout.js';
 import { Enemy } from '../entities/Enemy.js';
 import { Player } from '../entities/Player.js';
 import { haptic } from '../haptics.js';
 
 const WAVE_TRIGGER_AHEAD = 190;
+
+// The player actions the enemies watch and remember, and the subset that are
+// attacks (whose landing or missing is remembered too).
+const LEARNED_PLAYER_ACTIONS = new Set([
+  'punch',
+  'kick',
+  'flyingKick',
+  'special',
+  'grab',
+  'throw',
+  'jump'
+]);
+const LEARNED_PLAYER_ATTACKS = new Set(['punch', 'kick', 'flyingKick', 'special']);
 
 /// Pickup textures for breakable props: a white medkit with a red cross and a
 /// gold star. Drawn once and reused for every run.
@@ -160,6 +179,7 @@ export class BrawlScene extends Phaser.Scene {
     this.runTimeMs = 0;
     this.propsSmashed = 0;
     this.runToken = 0;
+    this.lastPlayerState = null;
     this.enemies = [];
     this.ignoreActionsUntil = 0;
     this.keyLeft = false;
@@ -564,6 +584,7 @@ export class BrawlScene extends Phaser.Scene {
     this.propsSmashed = 0;
     this.waveIndex = 0;
     this.spawnQueue = [];
+    this.lastPlayerState = null;
     this.phase = 'playing';
     this.paused = false;
     this.ignoreActionsUntil = this.time.now + 200;
@@ -696,7 +717,7 @@ export class BrawlScene extends Phaser.Scene {
   }
 
   enqueueWave(wave, waveNumber) {
-    const oy = [-16, 16, 0, -28, 28];
+    const oy = [-28, 28, -14, 14, 0, 0];
     const pushSpot = (charId, boss, index, count) => {
       this.spawnQueue.push({
         lane: Phaser.Math.Clamp(
@@ -807,17 +828,36 @@ export class BrawlScene extends Phaser.Scene {
     return true;
   }
 
+  /// Watch what the player does so the enemies can learn the player's
+  /// repeated moves: every new action is remembered, and each attack that
+  /// ends is recorded as landed or missed.
+  observePlayer() {
+    const state = this.player.state;
+    if (state === this.lastPlayerState) return;
+    const previous = this.lastPlayerState;
+    if (LEARNED_PLAYER_ACTIONS.has(state)) rememberPlayerAction(state);
+    if (LEARNED_PLAYER_ATTACKS.has(previous)) {
+      if (this.player.hitSet.size > 0) rememberPlayerHit(previous);
+      else rememberPlayerMiss(previous);
+    }
+    this.lastPlayerState = state;
+  }
+
   /// One enemy at a time may swing from each side of the player, so a pair
-  /// that has surrounded the player can attack from both sides at once.
+  /// that has surrounded the player can attack from both sides at once. Once
+  /// the enemies have learnt the player well they pair up and attack two at a
+  /// time from each side.
   canEnemyAttack(enemy) {
     if (this.phase !== 'playing') return false;
     const side = this.player && enemy.x >= this.player.x ? 1 : -1;
+    const maxPerSide = readSkill() >= 0.6 ? 2 : 1;
+    let attackers = 0;
     for (const other of this.enemies) {
       if (other === enemy || other.state !== 'attack') continue;
       const otherSide = this.player && other.x >= this.player.x ? 1 : -1;
-      if (otherSide === side) return false;
+      if (otherSide === side) attackers += 1;
     }
-    return true;
+    return attackers < maxPerSide;
   }
 
   /// Which side of the player an enemy should flank from: the side with fewer
@@ -987,6 +1027,7 @@ export class BrawlScene extends Phaser.Scene {
     }
 
     this.player.update(time, delta, intent);
+    this.observePlayer();
     this.clearActions();
 
     this.updateDawdle(time, delta);
@@ -1440,15 +1481,17 @@ export class BrawlScene extends Phaser.Scene {
       if (hit && this.player.state === 'dead') break;
     }
 
-    // A boss dashing across the lane hurts the player if they are in its path.
+    // A dashing enemy (boss or desperate street enemy) hurts the player if
+    // they are in its path.
     if (this.player.state !== 'dead') {
       for (const enemy of this.enemies) {
         if (enemy.state !== 'specialDash' || enemy.dashHit) continue;
         if (!this.player.grounded) continue;
-        if (Math.abs(enemy.groundY - this.player.groundY) > BOSS_SPECIAL.laneTolerance) {
+        const cfg = enemy.specialTuning ? enemy.specialTuning() : BOSS_SPECIAL;
+        if (Math.abs(enemy.groundY - this.player.groundY) > cfg.laneTolerance) {
           continue;
         }
-        const reach = BOSS_SPECIAL.dashHitRangeX * (enemy.depthScale || 1);
+        const reach = cfg.dashHitRangeX * (enemy.depthScale || 1);
         if (Math.abs(enemy.x - this.player.x) > reach) continue;
         enemy.dashHit = true;
         const damage = Math.max(
@@ -1456,7 +1499,7 @@ export class BrawlScene extends Phaser.Scene {
           Math.round(
             ATTACKS.enemyPunch.damage *
               ((enemy.profile && enemy.profile.damageMul) || 1) *
-              BOSS_SPECIAL.dashDamageMul
+              cfg.dashDamageMul
           )
         );
         this.applyEnemyHit(enemy.x, enemy.facing, damage, 320, 380, time);
@@ -1479,18 +1522,19 @@ export class BrawlScene extends Phaser.Scene {
     return true;
   }
 
-  /// A boss has slammed the ground: send a shockwave out along the street in
-  /// both directions on the boss's lane. It has to be jumped over.
+  /// An enemy has slammed the ground: send a shockwave out along the street in
+  /// both directions on its lane. It has to be jumped over.
   spawnBossShockwave(boss) {
     if (!boss || !this.player) return;
     ensureBossTextures(this);
+    const cfg = boss.specialTuning ? boss.specialTuning() : BOSS_SPECIAL;
     const y = boss.groundY;
     const damage = Math.max(
       1,
       Math.round(
         ATTACKS.enemyPunch.damage *
           ((boss.profile && boss.profile.damageMul) || 1) *
-          BOSS_SPECIAL.slamDamageMul
+          cfg.slamDamageMul
       )
     );
     const knockback = 280 * ((boss.profile && boss.profile.knockbackMul) || 1);
@@ -1515,8 +1559,10 @@ export class BrawlScene extends Phaser.Scene {
         y,
         dir,
         startX: x,
-        range: BOSS_SPECIAL.shockwaveRange,
-        speed: BOSS_SPECIAL.shockwaveSpeed,
+        range: cfg.shockwaveRange,
+        speed: cfg.shockwaveSpeed,
+        halfW: cfg.shockwaveHalfW,
+        laneTolerance: cfg.laneTolerance,
         damage,
         knockback,
         stun: 360,
@@ -1536,10 +1582,12 @@ export class BrawlScene extends Phaser.Scene {
       wave.x += wave.dir * wave.speed * (delta / 1000);
       if (wave.sprite && !wave.sprite.isDestroyed) wave.sprite.setX(wave.x);
       if (this.player && this.player.state !== 'dead' && !wave.hit) {
+        const halfW = wave.halfW ?? BOSS_SPECIAL.shockwaveHalfW;
+        const laneTolerance = wave.laneTolerance ?? BOSS_SPECIAL.laneTolerance;
         if (
           this.player.grounded &&
-          Math.abs(this.player.groundY - wave.y) <= BOSS_SPECIAL.laneTolerance &&
-          Math.abs(this.player.x - wave.x) <= BOSS_SPECIAL.shockwaveHalfW + 12
+          Math.abs(this.player.groundY - wave.y) <= laneTolerance &&
+          Math.abs(this.player.x - wave.x) <= halfW + 12
         ) {
           wave.hit = true;
           this.applyEnemyHit(
