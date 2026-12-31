@@ -633,8 +633,12 @@ export class BrawlScene extends Phaser.Scene {
       return bosses[Math.floor(Math.random() * bosses.length)];
     }
     if (regular.length === 0) return 'enemy';
+    const topTier = regular.reduce(
+      (high, id) => Math.max(high, enemyProfile(id).tier),
+      1
+    );
     const progress = totalWaves > 1 ? waveNumber / (totalWaves - 1) : 1;
-    const maxTier = 1 + progress * 15;
+    const maxTier = 1 + progress * (topTier - 1);
     const unlocked = regular.filter((id) => enemyProfile(id).tier <= maxTier);
     const pool = unlocked.length > 0 ? unlocked : [regular[0]];
     return pool[Math.floor(Math.random() * pool.length)];

@@ -1,4 +1,4 @@
-// Vector-drawn fighters for the whole built-in cast: Rex, sixteen enemies,
+// Vector-drawn fighters for the whole built-in cast: Rex, nineteen enemies,
 // five bosses and the boss punk of a boss wave. Every character is painted
 // with smooth canvas shapes (gradients, tapered limbs, faces, hair, clothes
 // and accessories) at a supersampled resolution, finished with a dark contour,
@@ -1922,7 +1922,7 @@ async function buildAllBuiltinCharactersFromSheets() {
 
 // The default cast is saved on the device and remembered for later launches:
 // it is rebuilt only when this version changes with the art.
-const DEFAULTS_VERSION = 2;
+const DEFAULTS_VERSION = 3;
 const DEFAULTS_STORAGE_KEY = 'street-brawl-maker.defaults.v1';
 
 function saveDefaultCast(cast) {

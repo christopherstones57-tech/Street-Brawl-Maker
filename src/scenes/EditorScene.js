@@ -1,6 +1,6 @@
 // Character animation editor. Edits every character's indexed 256x512 sheet
 // (sixteen 64x128 frames in a 4x4 grid), its 256-slot palette and the attack
-// hit/hurt boxes. A roster picker switches between the player, the sixteen
+// hit/hurt boxes. A roster picker switches between the player, the nineteen
 // enemies, the five bosses and any characters made or imported here. New
 // enemies can be created, single sprites or whole sprite sheets can be
 // imported into the sheet, frames can be rearranged by swapping them and the

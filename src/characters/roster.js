@@ -1,7 +1,7 @@
 // Built-in enemy and boss roster. Each entry names a character in the
 // character store (its art is painted in src/art/characterArt.js) and carries
 // the combat numbers that make it feel different from the rest of the roster:
-// sixteen street enemies from a first punk to the rival, plus five bosses and
+// nineteen street enemies from a first punk to the Viper, plus five bosses and
 // the boss punk that leads a boss wave.
 
 export const PLAYER_ID = 'player';
@@ -72,7 +72,10 @@ export const BUILTIN_ENEMIES = [
   enemyDef('enemy-warden', 'WARDEN', 13),
   enemyDef('enemy-baller', 'BALLER', 14),
   enemyDef('enemy-bruiser', 'BRUISER', 15),
-  enemyDef('enemy-rival', 'RIVAL', 16)
+  enemyDef('enemy-rival', 'RIVAL', 16),
+  enemyDef('enemy-foreman', 'FOREMAN', 17),
+  enemyDef('enemy-neon', 'NEON', 18),
+  enemyDef('enemy-vip', 'VIPER', 19)
 ];
 
 export const BUILTIN_BOSSES = [
