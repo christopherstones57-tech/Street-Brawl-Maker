@@ -48,7 +48,9 @@ export const ENEMY = {
   bodyHeight: 22
 };
 
-export const MAX_WAVE_COUNT = 10;
+// A wave holds up to twenty spawns: the nineteen street enemies and one boss.
+export const MAX_WAVE_COUNT = 20;
+export const MAX_WAVE_BOSSES = 1;
 export const WAVE_SIZE = MAX_WAVE_COUNT;
 export const MAX_ACTIVE_ENEMIES = 2;
 
@@ -59,7 +61,9 @@ export const ATTACKS = {
     activeStart: 100,
     activeEnd: 195,
     damage: 9,
-    knockback: 170,
+    // A normal punch only staggers: the enemy stays where it stands, so a
+    // punch never sends it flying back out of reach.
+    knockback: 0,
     stun: 250,
     score: 40,
     lunge: 16

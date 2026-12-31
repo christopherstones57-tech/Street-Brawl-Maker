@@ -531,14 +531,16 @@ export class Enemy extends Fighter {
     const laneGap = Math.abs(dy);
     if (dist > 4) this.setFacing(dx >= 0 ? 1 : -1);
 
-    // A nearby swing makes the enemy step back, especially if it was just hit.
+    // A nearby swing makes an enemy that has not just been hit step back, so
+    // a punched enemy stays put instead of dodging out of the next hit.
     const playerAttacking = PLAYER_ATTACK_STATES.has(player.state);
     if (
       playerAttacking &&
       dist < 96 &&
       laneGap <= 28 &&
       time >= this.nextDodgeAt &&
-      (this.recentlyHit(time) || Math.random() < 0.35) &&
+      !this.recentlyHit(time) &&
+      Math.random() < 0.35 &&
       !this.isBoss
     ) {
       this.nextDodgeAt = time + Phaser.Math.Between(900, 1600);
@@ -678,7 +680,9 @@ export class Enemy extends Fighter {
     const dir = attacker.x <= this.x ? 1 : -1;
     if (this.body && this.body.enable) {
       this.body.allowGravity = false;
-      this.setVelocityX(dir * def.knockback * (this.isBoss ? 0.72 : 1));
+      this.setVelocityX(
+        def.knockback > 0 ? dir * def.knockback * (this.isBoss ? 0.72 : 1) : 0
+      );
     }
 
     if (this.health <= 0) {
@@ -696,7 +700,9 @@ export class Enemy extends Fighter {
     this.setAngle(0);
     this.playFrame(this.animSet.hurt[0]);
 
-    if (!this.isBoss && this.hitStreak >= 2) {
+    // Kicks and heavier hits still make the enemy back off after a few in a
+    // row; a normal punch (no knockback) leaves it standing to trade blows.
+    if (!this.isBoss && def.knockback > 0 && this.hitStreak >= 2) {
       this.retreatDuration = Phaser.Math.Between(this.profile.retreatMin, this.profile.retreatMax);
       this.retreatUntil = now + this.retreatDuration;
     }

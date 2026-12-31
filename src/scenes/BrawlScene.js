@@ -27,7 +27,7 @@ import { buildBuiltinProps } from '../art/propArt.js';
 import { ensureCharacterStore } from '../art/characterArt.js';
 import { refreshCharacterTextures } from '../characters/characterRenderer.js';
 import { characterStore } from '../characters/characterStore.js';
-import { enemyProfile, BOSS_PUNK_ID } from '../characters/roster.js';
+import { enemyProfile } from '../characters/roster.js';
 import { propStore } from '../props/propStore.js';
 import { propTextureKey, refreshPropTextures } from '../props/propRenderer.js';
 import { stageStore, obstacleFootprint } from '../stage/stageStore.js';
@@ -448,8 +448,8 @@ export class BrawlScene extends Phaser.Scene {
   }
 
   /// The boss on the street right now, or null when none is alive. A boss
-  /// wave's boss punk and the named bosses of the final wave both count, and
-  /// the HUD shows the boss health bar for whichever is fighting.
+  /// wave's boss and the bosses of the final wave both count, and the HUD
+  /// shows the boss health bar for whichever is fighting.
   activeBoss() {
     for (const enemy of this.enemies) {
       if (!enemy || enemy.isDestroyed) continue;
@@ -465,7 +465,12 @@ export class BrawlScene extends Phaser.Scene {
   remainingUnactivated() {
     let n = 0;
     for (let i = this.waveIndex; i < this.waves.length; i++) {
-      n += Phaser.Math.Clamp(Math.round(this.waves[i].count || 1), 1, MAX_WAVE_COUNT);
+      const wave = this.waves[i];
+      const chosen = Array.isArray(wave.enemies) ? wave.enemies.length : 0;
+      n +=
+        chosen > 0
+          ? Math.min(MAX_WAVE_COUNT, chosen)
+          : Phaser.Math.Clamp(Math.round(wave.count || 1), 1, MAX_WAVE_COUNT);
     }
     return n;
   }
@@ -615,22 +620,30 @@ export class BrawlScene extends Phaser.Scene {
     }
   }
 
-  /// Choose which character in the enemy roster spawns for one slot of a
-  /// wave: regular enemies unlock as the stage goes on, and the last spawn
-  /// of the final wave is one of the bosses. The boss punk only comes out
-  /// when a wave is flagged as a boss wave, so it is left out of both pools.
-  pickEnemyType(waveNumber, spawnIndex, count) {
-    const regular = [];
+  /// One of the bosses in the roster, or null when it has none: a boss wave
+  /// brings a boss out first and the final wave ends with one.
+  pickBossType() {
     const bosses = [];
     for (const id of characterStore.enemyIds()) {
-      if (id === BOSS_PUNK_ID) continue;
       if (enemyProfile(id).boss) bosses.push(id);
-      else regular.push(id);
+    }
+    if (bosses.length === 0) return null;
+    return bosses[Math.floor(Math.random() * bosses.length)];
+  }
+
+  /// Choose which character in the enemy roster spawns for one slot of a
+  /// wave: regular enemies unlock as the stage goes on, and the last spawn
+  /// of the final wave is one of the bosses.
+  pickEnemyType(waveNumber, spawnIndex, count) {
+    const regular = [];
+    for (const id of characterStore.enemyIds()) {
+      if (!enemyProfile(id).boss) regular.push(id);
     }
     const totalWaves = Math.max(1, this.waves.length);
     const isLastWave = waveNumber >= totalWaves - 1;
-    if (isLastWave && spawnIndex === count - 1 && bosses.length > 0) {
-      return bosses[Math.floor(Math.random() * bosses.length)];
+    if (isLastWave && spawnIndex === count - 1) {
+      const boss = this.pickBossType();
+      if (boss) return boss;
     }
     if (regular.length === 0) return 'enemy';
     const topTier = regular.reduce(
@@ -645,27 +658,55 @@ export class BrawlScene extends Phaser.Scene {
   }
 
   enqueueWave(wave, waveNumber) {
-    const count = Phaser.Math.Clamp(Math.round(wave.count || 1), 1, MAX_WAVE_COUNT);
     const oy = [-16, 16, 0, -28, 28];
-    for (let i = 0; i < count; i++) {
-      // A boss wave brings out the boss punk in place of a normal punk: the
-      // first spawn is the boss, any further spawns are the wave's usual enemies.
-      const boss = Boolean(wave.boss) && i === 0;
+    const pushSpot = (charId, boss, index, count) => {
       this.spawnQueue.push({
         lane: Phaser.Math.Clamp(
-          Math.round((wave.y ?? GROUND_Y) + oy[i % oy.length]),
+          Math.round((wave.y ?? GROUND_Y) + oy[index % oy.length]),
           LANE_MIN_Y + 6,
           LANE_MAX_Y - 6
         ),
-        index: i,
+        index,
         count,
         waveId: wave.id,
         boss,
-        charId: boss ? BOSS_PUNK_ID : this.pickEnemyType(waveNumber || 0, i, count),
+        charId,
         // Alternate sides for groups so enemies close in from both edges when
         // the screen has room for it.
-        preferRight: i % 2 === 1
+        preferRight: index % 2 === 1
       });
+    };
+
+    const chosen = Array.isArray(wave.enemies)
+      ? wave.enemies
+          .filter((id) => typeof id === 'string' && id)
+          .slice(0, MAX_WAVE_COUNT)
+      : [];
+    if (chosen.length > 0) {
+      // The wave's chosen enemies spawn in the order they were picked; the
+      // first boss in the list is the wave's boss and clears the wave when
+      // beaten.
+      let bossTaken = false;
+      for (let i = 0; i < chosen.length; i++) {
+        const id = characterStore.get(chosen[i])
+          ? chosen[i]
+          : this.pickEnemyType(waveNumber || 0, i, chosen.length);
+        const isBoss = Boolean(enemyProfile(id).boss);
+        const boss = isBoss && !bossTaken;
+        if (boss) bossTaken = true;
+        pushSpot(id, boss, i, chosen.length);
+      }
+      return;
+    }
+
+    // Waves with no enemies picked fill in from the unlocked roster.
+    const count = Phaser.Math.Clamp(Math.round(wave.count || 1), 1, MAX_WAVE_COUNT);
+    for (let i = 0; i < count; i++) {
+      // A boss wave brings out a boss in place of a normal enemy: the first
+      // spawn is the boss, any further spawns are the wave's usual enemies.
+      const boss = Boolean(wave.boss) && i === 0;
+      const bossId = boss ? this.pickBossType() : null;
+      pushSpot(bossId || this.pickEnemyType(waveNumber || 0, i, count), boss, i, count);
     }
   }
 
@@ -1246,6 +1287,9 @@ export class BrawlScene extends Phaser.Scene {
         const heavy =
           this.player.state === 'special' ||
           playerAttack.def === ATTACKS.flyingKick;
+        // A normal punch only staggers: knocked-out enemies drop where they
+        // stand unless a kicking or heavier blow sends them flying.
+        const launch = playerAttack.def.knockback > 0;
         const es = enemy.depthScale || 1;
 
         playSfx(result.ko ? 'ko' : 'hit');
@@ -1268,7 +1312,7 @@ export class BrawlScene extends Phaser.Scene {
           enemy.y - 112 * es,
           result.ko || enemy.isBoss
         );
-        if (result.ko) this.onEnemyKO(enemy, heavy);
+        if (result.ko) this.onEnemyKO(enemy, heavy, launch);
         if (this.player.state === 'dead') break;
       }
 
@@ -1549,22 +1593,33 @@ export class BrawlScene extends Phaser.Scene {
     });
   }
 
-  onEnemyKO(enemy, heavy) {
+  onEnemyKO(enemy, heavy, launch = true) {
     this.killed += 1;
     haptic('impact');
     if (enemy.shadow) enemy.shadow.setVisible(false);
 
     const dir = enemy.x >= this.player.x ? 1 : -1;
-    this.tweens.add({
-      targets: enemy,
-      x: enemy.x + dir * (heavy ? 96 : 58),
-      y: enemy.y - (heavy ? 55 : 26),
-      angle: dir * 82,
-      alpha: 0.12,
-      duration: 640,
-      ease: 'Cubic.easeOut',
-      onComplete: () => this.removeEnemy(enemy)
-    });
+    if (launch) {
+      this.tweens.add({
+        targets: enemy,
+        x: enemy.x + dir * (heavy ? 96 : 58),
+        y: enemy.y - (heavy ? 55 : 26),
+        angle: dir * 82,
+        alpha: 0.12,
+        duration: 640,
+        ease: 'Cubic.easeOut',
+        onComplete: () => this.removeEnemy(enemy)
+      });
+    } else {
+      // Knocked out by a normal punch: they die right where they stand.
+      this.tweens.add({
+        targets: enemy,
+        alpha: 0,
+        duration: 420,
+        ease: 'Quad.easeOut',
+        onComplete: () => this.removeEnemy(enemy)
+      });
+    }
 
     if (enemy.waveBoss) this.onBossDefeated(enemy);
 

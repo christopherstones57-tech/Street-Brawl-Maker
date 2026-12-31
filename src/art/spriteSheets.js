@@ -16,8 +16,8 @@ import { canvasToIndexed } from '../props/quantize.js';
 
 const SHEET_DIR = 'characters/';
 
-// Roster character id -> sprite sheet file in characters/. Rex and the nineteen
-// street enemies use the imported sheets; the bosses keep their painted art.
+// Roster character id -> sprite sheet file in characters/. Rex, the nineteen
+// street enemies and the three bosses all use the imported sheets.
 export const CHARACTER_SHEET_FILES = {
   player: 'red_bandana_fighter_horizontal_16_frames.png',
   enemy: 'union_jack_punk_horizontal_16_frames_corrected.png',
@@ -38,7 +38,10 @@ export const CHARACTER_SHEET_FILES = {
   'enemy-rival': 'nightmare_claw_villain_horizontal_16_frames.png',
   'enemy-foreman': 'foreman_demolition_brawler_horizontal_16_frames.png',
   'enemy-neon': 'neon_fury_horizontal_16_frames.png',
-  'enemy-vip': 'viper_gangster_horizontal_16_frames.png'
+  'enemy-vip': 'viper_gangster_horizontal_16_frames.png',
+  'boss-dragon': 'black_dragon_boss_horizontal_16_frames.png',
+  'boss-ironjaw': 'ironjaw_cyborg_boss_horizontal_16_frames.png',
+  'boss-crusher': 'crusher_king_boss_horizontal_16_frames.png'
 };
 
 function loadImage(src) {

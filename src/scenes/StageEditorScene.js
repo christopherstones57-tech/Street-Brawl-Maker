@@ -4,8 +4,19 @@
 // (clear, rain, storm, snow, fog). The preview is drawn on a canvas so it
 // matches the game rendering; PLAYTEST launches the brawl with the stage.
 
-import { STAGE_WIDTH, GROUND_Y, LANE_MIN_Y, LANE_MAX_Y, MAX_WAVE_COUNT, BREAKABLE } from '../combat.js';
+import {
+  STAGE_WIDTH,
+  GROUND_Y,
+  LANE_MIN_Y,
+  LANE_MAX_Y,
+  MAX_WAVE_COUNT,
+  MAX_WAVE_BOSSES,
+  BREAKABLE
+} from '../combat.js';
 import { buildBuiltinProps } from '../art/propArt.js';
+import { ensureCharacterStore } from '../art/characterArt.js';
+import { characterStore } from '../characters/characterStore.js';
+import { enemyProfile } from '../characters/roster.js';
 import { propStore } from '../props/propStore.js';
 import { renderPropCanvas } from '../props/propRenderer.js';
 import {
@@ -56,8 +67,25 @@ function mod(v, m) {
   return ((v % m) + m) % m;
 }
 
-function shortName(name) {
-  return name.length > 11 ? `${name.slice(0, 10)}.` : name;
+function shortName(name, max = 11) {
+  const limit = Math.max(4, max);
+  return name.length > limit ? `${name.slice(0, limit - 1)}.` : name;
+}
+
+function waveEnemyList(wave) {
+  return wave && Array.isArray(wave.enemies) ? wave.enemies : [];
+}
+
+function waveBossCount(wave) {
+  return waveEnemyList(wave).filter((id) => enemyProfile(id).boss).length;
+}
+
+function waveSummary(wave) {
+  const list = waveEnemyList(wave);
+  if (list.length === 0) {
+    return `RANDOM x${wave.count}${wave.boss ? ' + BOSS' : ''}`;
+  }
+  return `${list.length} ENEMIES${waveBossCount(wave) > 0 ? ' + BOSS' : ''}`;
 }
 
 export class StageEditorScene extends Phaser.Scene {
@@ -66,10 +94,13 @@ export class StageEditorScene extends Phaser.Scene {
   }
 
   init() {
+    ensureCharacterStore();
     if (!propStore.ready) propStore.init(buildBuiltinProps());
     if (!stageStore.ready) stageStore.init();
     if (this.tab === undefined) this.tab = 'props';
     if (this.tool === undefined) this.tool = 'move';
+    if (this.wavePicker === undefined) this.wavePicker = false;
+    if (this.pickerPage === undefined) this.pickerPage = 0;
     if (this.selectedPropId === undefined) {
       const ids = propStore.ids();
       this.selectedPropId = ids[0] || null;
@@ -1066,35 +1097,68 @@ export class StageEditorScene extends Phaser.Scene {
     const wave = this.selection && this.selection.type === 'wave'
       ? stage.waves.find((w) => w.id === this.selection.id)
       : null;
+    if (wave && this.wavePicker) {
+      this.buildWavePickerPanel(cx, cy, cw, ch, wave);
+      return;
+    }
     if (wave) {
+      const picked = waveEnemyList(wave);
       this.makeText(
         cx,
         y + 7,
-        `WAVE  x ${Math.round(wave.x)}  y ${Math.round(wave.y)}  COUNT ${wave.count}${wave.boss ? '  BOSS' : ''}`,
+        `WAVE  x ${Math.round(wave.x)}  y ${Math.round(wave.y)}  ${waveSummary(wave)}`,
         { fontStyle: 'bold', fontSize: '9px', color: '#fde68a' },
         this.panelContent
       ).setOrigin(0, 0.5);
       y += 16;
       const bw = Math.floor((cw - 8) / 3);
-      this.addButton(cx, y, bw, bh, 'COUNT -', () => this.adjustWaveCount(-1), 9, this.panelContent);
-      this.addButton(cx + bw + 4, y, bw, bh, 'COUNT +', () => this.adjustWaveCount(1), 9, this.panelContent);
-      this.addButton(cx + (bw + 4) * 2, y, bw, bh, 'DELETE', () => this.deleteSelectedWave(), 9, this.panelContent, {
-        fill: 0x2b1418, stroke: 0xfb7185, text: '#fecdd3'
-      });
-      y += bh + 6;
-      // Boss wave flag: the wave brings out the boss punk instead of a punk.
       this.addButton(
         cx,
         y,
-        cw,
+        bw * 2 + 4,
         bh,
-        wave.boss ? 'BOSS WAVE: ON' : 'BOSS WAVE: OFF',
-        () => this.toggleBossWave(),
+        'CHOOSE ENEMIES',
+        () => this.openWavePicker(),
         9,
         this.panelContent,
-        wave.boss ? { active: true, fill: 0x3b0f1a, stroke: 0xfb7185, text: '#fecdd3' } : null
+        { active: picked.length > 0, fill: 0x14324e, stroke: COL.orange, text: '#fdba74' }
+      );
+      this.addButton(
+        cx + (bw + 4) * 2,
+        y,
+        bw,
+        bh,
+        'DELETE',
+        () => this.deleteSelectedWave(),
+        9,
+        this.panelContent,
+        { fill: 0x2b1418, stroke: 0xfb7185, text: '#fecdd3' }
       );
       y += bh + 6;
+      if (picked.length > 0) {
+        // A wave with chosen enemies spawns exactly those, in order: up to
+        // nineteen street enemies and one boss.
+        const half = Math.floor((cw - 4) / 2);
+        this.addButton(cx, y, half, bh, 'REMOVE LAST', () => this.removeLastWaveEnemy(), 9, this.panelContent);
+        this.addButton(cx + half + 4, y, cw - half - 4, bh, 'CLEAR LIST', () => this.clearWaveEnemies(), 9, this.panelContent);
+        y += bh + 6;
+      } else {
+        // No enemies picked yet: the wave fills itself from the roster.
+        this.addButton(cx, y, bw, bh, 'COUNT -', () => this.adjustWaveCount(-1), 9, this.panelContent);
+        this.addButton(cx + bw + 4, y, bw, bh, 'COUNT +', () => this.adjustWaveCount(1), 9, this.panelContent);
+        this.addButton(
+          cx + (bw + 4) * 2,
+          y,
+          bw,
+          bh,
+          wave.boss ? 'BOSS: ON' : 'BOSS: OFF',
+          () => this.toggleBossWave(),
+          8,
+          this.panelContent,
+          wave.boss ? { active: true, fill: 0x3b0f1a, stroke: 0xfb7185, text: '#fecdd3' } : null
+        );
+        y += bh + 6;
+      }
     } else {
       this.makeText(
         cx,
@@ -1143,9 +1207,7 @@ export class StageEditorScene extends Phaser.Scene {
         rowY,
         cw,
         rowH - 3,
-        `W${idx}   x ${Math.round(w.x)}   y ${Math.round(w.y)}   ${
-          w.boss ? `BOSS  x${w.count}` : `enemies ${w.count}`
-        }`,
+        `W${idx}   x ${Math.round(w.x)}   y ${Math.round(w.y)}   ${waveSummary(w)}`,
         () => this.selectWave(w.id),
         9,
         this.panelContent,
@@ -1158,6 +1220,156 @@ export class StageEditorScene extends Phaser.Scene {
         fontSize: '9px', color: '#64748b'
       }, this.panelContent);
     }
+  }
+
+  /// Enemy picker for the selected wave: tap any of the street enemies to
+  /// add it, or one of the bosses, up to twenty spawns in all (nineteen
+  /// street enemies and one boss).
+  buildWavePickerPanel(cx, cy, cw, ch, wave) {
+    const list = waveEnemyList(wave);
+    const bossCount = waveBossCount(wave);
+    const entries = characterStore.enemyIds();
+    const headerH = 20;
+    const footerH = 30;
+    this.makeText(
+      cx,
+      cy + headerH / 2 - 2,
+      `CHOOSE ENEMIES  ${list.length}/${MAX_WAVE_COUNT}  BOSS ${bossCount}/${MAX_WAVE_BOSSES}`,
+      { fontStyle: 'bold', fontSize: '9px', color: '#fde68a' },
+      this.panelContent
+    ).setOrigin(0, 0.5);
+
+    const bh = 26;
+    const gridTop = cy + headerH + 4;
+    const footerY = cy + ch - footerH + 2;
+    const cols = clamp(Math.floor((cw + 4) / 92), 2, 4);
+    const rows = Math.max(1, Math.floor((footerY - 6 - gridTop + 4) / (bh + 4)));
+    const pageSize = cols * rows;
+    const pageCount = Math.max(1, Math.ceil(entries.length / pageSize));
+    this.pickerPage = clamp(this.pickerPage, 0, pageCount - 1);
+    if (pageCount > 1) {
+      const navW = 22;
+      const pageW = 30;
+      const nextX = cx + cw - navW;
+      const pageX = nextX - pageW;
+      const prevX = pageX - navW;
+      this.addButton(prevX, cy, navW, headerH - 2, '<', () => this.changePickerPage(-1), 9, this.panelContent);
+      this.addButton(nextX, cy, navW, headerH - 2, '>', () => this.changePickerPage(1), 9, this.panelContent);
+      this.makeText(pageX + pageW / 2, cy + (headerH - 2) / 2, `${this.pickerPage + 1}/${pageCount}`, {
+        fontStyle: 'bold', fontSize: '8px', color: '#94a3b8'
+      }, this.panelContent).setOrigin(0.5);
+    }
+
+    const bw = Math.floor((cw - 4 * (cols - 1)) / cols);
+    const start = this.pickerPage * pageSize;
+    const pageIds = entries.slice(start, start + pageSize);
+    for (let i = 0; i < pageIds.length; i++) {
+      const id = pageIds[i];
+      const char = characterStore.get(id);
+      const isBoss = Boolean(enemyProfile(id).boss);
+      const count = list.filter((x) => x === id).length;
+      const full = list.length >= MAX_WAVE_COUNT || (isBoss && bossCount >= MAX_WAVE_BOSSES);
+      const name = shortName(char ? char.name : id.toUpperCase(), 12);
+      const col = i % cols;
+      const row = Math.floor(i / cols);
+      this.addButton(
+        cx + col * (bw + 4),
+        gridTop + row * (bh + 4),
+        bw,
+        bh,
+        count > 0 ? `${name} x${count}` : name,
+        () => this.addWaveEnemy(id),
+        cols > 2 ? 8 : 9,
+        this.panelContent,
+        count > 0
+          ? {
+              active: true,
+              fill: isBoss ? 0x3b0f1a : 0x263654,
+              stroke: isBoss ? 0xfb7185 : COL.gold,
+              text: isBoss ? '#fecdd3' : '#fde68a'
+            }
+          : full
+            ? { text: '#64748b' }
+            : null
+      );
+    }
+
+    const fw = Math.floor((cw - 8) / 3);
+    this.addButton(cx, footerY, fw, footerH - 4, 'REMOVE LAST', () => this.removeLastWaveEnemy(), 8, this.panelContent);
+    this.addButton(cx + fw + 4, footerY, fw, footerH - 4, 'CLEAR', () => this.clearWaveEnemies(), 8, this.panelContent);
+    this.addButton(
+      cx + (fw + 4) * 2,
+      footerY,
+      cw - (fw + 4) * 2,
+      footerH - 4,
+      'DONE',
+      () => this.closeWavePicker(),
+      9,
+      this.panelContent,
+      { active: true, fill: COL.green, stroke: COL.greenStroke, text: '#dcfce7' }
+    );
+  }
+
+  openWavePicker() {
+    if (!this.selectedWave()) return;
+    this.wavePicker = true;
+    this.pickerPage = 0;
+    this.tool = 'move';
+    haptic('tick');
+    this.rebuildPanel();
+  }
+
+  closeWavePicker() {
+    this.wavePicker = false;
+    haptic('tick');
+    this.rebuildPanel();
+  }
+
+  changePickerPage(delta) {
+    this.pickerPage += delta;
+    this.rebuildPanel();
+  }
+
+  /// Add one enemy to the selected wave's spawn list (up to twenty spawns:
+  /// nineteen street enemies and one boss).
+  addWaveEnemy(charId) {
+    const wave = this.selectedWave();
+    if (!wave) return;
+    if (!Array.isArray(wave.enemies)) wave.enemies = [];
+    const list = wave.enemies;
+    const isBoss = Boolean(enemyProfile(charId).boss);
+    if (list.length >= MAX_WAVE_COUNT) return;
+    if (isBoss && waveBossCount(wave) >= MAX_WAVE_BOSSES) return;
+    this.pushUndo();
+    list.push(charId);
+    wave.count = list.length;
+    haptic('tick');
+    this.rebuildPanel();
+    this.viewDirty = true;
+    this.markDirty();
+  }
+
+  removeLastWaveEnemy() {
+    const wave = this.selectedWave();
+    if (!wave || !Array.isArray(wave.enemies) || wave.enemies.length === 0) return;
+    this.pushUndo();
+    wave.enemies.pop();
+    wave.count = Math.max(1, wave.enemies.length);
+    haptic('tick');
+    this.rebuildPanel();
+    this.viewDirty = true;
+    this.markDirty();
+  }
+
+  clearWaveEnemies() {
+    const wave = this.selectedWave();
+    if (!wave || !Array.isArray(wave.enemies) || wave.enemies.length === 0) return;
+    this.pushUndo();
+    wave.enemies = [];
+    haptic('tick');
+    this.rebuildPanel();
+    this.viewDirty = true;
+    this.markDirty();
   }
 
   togglePlaceStart() {
@@ -1177,6 +1389,7 @@ export class StageEditorScene extends Phaser.Scene {
   selectWave(id) {
     this.selection = { type: 'wave', id };
     this.tool = 'move';
+    this.wavePicker = false;
     haptic('tick');
     this.rebuildPanel();
     this.viewDirty = true;
@@ -1198,7 +1411,7 @@ export class StageEditorScene extends Phaser.Scene {
   }
 
   /// Flag the selected wave as a boss wave (or back to a normal wave): the
-  /// wave then spawns the boss punk on its first spawn.
+  /// wave then spawns a boss on its first spawn.
   toggleBossWave() {
     const wave = this.selectedWave();
     if (!wave) return;
@@ -1215,6 +1428,7 @@ export class StageEditorScene extends Phaser.Scene {
     this.pushUndo();
     stageStore.stage.waves = stageStore.stage.waves.filter((w) => w.id !== wave.id);
     this.selection = null;
+    this.wavePicker = false;
     this.wavePage = 0;
     haptic('tick');
     this.rebuildPanel();
@@ -1455,7 +1669,9 @@ export class StageEditorScene extends Phaser.Scene {
       const w = stage.waves[i];
       const p = this.worldToScreen(w.x, w.y);
       const selected = sel && sel.type === 'wave' && sel.id === w.id;
-      const bossWave = Boolean(w.boss);
+      const picked = waveEnemyList(w);
+      const waveCount = picked.length > 0 ? picked.length : w.count;
+      const bossWave = picked.length > 0 ? waveBossCount(w) > 0 : Boolean(w.boss);
       if (selected) {
         ctx.strokeStyle = COL.gold;
         ctx.lineWidth = 2;
@@ -1477,7 +1693,7 @@ export class StageEditorScene extends Phaser.Scene {
       ctx.fillText(String(i + 1), p.x, p.y - 12);
       this.drawMarkerLabel(
         ctx,
-        bossWave ? 'BOSS' : `x${w.count}`,
+        bossWave ? 'BOSS' : `x${waveCount}`,
         p.x + (bossWave ? 17 : 13),
         p.y - 12,
         bossWave ? '#fecdd3' : '#fdba74'
@@ -1571,9 +1787,11 @@ export class StageEditorScene extends Phaser.Scene {
       ctx.fillRect(mapX(p.x) - 1, mapY(p.y) - 1, p.solid ? 3 : 2, p.solid ? 3 : 2);
     }
     for (const w of stage.waves || []) {
-      ctx.fillStyle = w.boss ? '#f43f5e' : '#fb923c';
+      const picked = waveEnemyList(w);
+      const bossWave = picked.length > 0 ? waveBossCount(w) > 0 : Boolean(w.boss);
+      ctx.fillStyle = bossWave ? '#f43f5e' : '#fb923c';
       ctx.beginPath();
-      ctx.arc(mapX(w.x), mapY(w.y), w.boss ? 3 : 2.5, 0, Math.PI * 2);
+      ctx.arc(mapX(w.x), mapY(w.y), bossWave ? 3 : 2.5, 0, Math.PI * 2);
       ctx.fill();
     }
     if (stage.start) {
@@ -1706,13 +1924,16 @@ export class StageEditorScene extends Phaser.Scene {
       x: clamp(Math.round(wx), 40, stage.width - 40),
       y: clamp(Math.round(wy), LANE_MIN_Y, LANE_MAX_Y),
       count: 1,
-      boss: false
+      boss: false,
+      enemies: []
     };
     stage.waves.push(wave);
     this.selection = { type: 'wave', id: wave.id };
     this.tab = 'events';
     this.tool = 'move';
     this.wavePage = 999;
+    this.wavePicker = true;
+    this.pickerPage = 0;
     haptic('impact');
     this.rebuildPanel();
     this.markDirty();

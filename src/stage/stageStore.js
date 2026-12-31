@@ -131,7 +131,8 @@ function createDefaultStage() {
       x: waveX[k],
       y: GROUND_Y,
       count: 1,
-      boss: false
+      boss: false,
+      enemies: []
     });
   }
   return stage;
@@ -259,6 +260,16 @@ export const stageStore = {
       let id = typeof item.id === 'string' ? item.id.trim().slice(0, 60) : '';
       if (!id || used.has(id)) id = makeRestoreId('wave', used);
       else used.add(id);
+      const chosen = [];
+      if (Array.isArray(item.enemies)) {
+        for (const raw of item.enemies) {
+          if (typeof raw !== 'string') continue;
+          const charId = raw.trim().slice(0, 60);
+          if (!charId) continue;
+          chosen.push(charId);
+          if (chosen.length >= MAX_WAVE_COUNT) break;
+        }
+      }
       waves.push({
         id,
         x: Math.max(40, Math.min(STAGE_WIDTH - 40, Math.round(rawX))),
@@ -266,8 +277,12 @@ export const stageStore = {
           LANE_MIN_Y,
           Math.min(LANE_MAX_Y, Math.round(finiteNumber(item.y, GROUND_Y)))
         ),
-        count: Math.max(1, Math.min(MAX_WAVE_COUNT, Math.round(finiteNumber(item.count, 1)))),
-        boss: Boolean(item.boss)
+        count:
+          chosen.length > 0
+            ? chosen.length
+            : Math.max(1, Math.min(MAX_WAVE_COUNT, Math.round(finiteNumber(item.count, 1)))),
+        boss: Boolean(item.boss),
+        enemies: chosen
       });
     }
 

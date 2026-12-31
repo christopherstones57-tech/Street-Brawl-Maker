@@ -1,9 +1,9 @@
-// Vector-drawn fighters for the whole built-in cast: Rex, nineteen enemies,
-// five bosses and the boss punk of a boss wave. Every character is painted
-// with smooth canvas shapes (gradients, tapered limbs, faces, hair, clothes
-// and accessories) at a supersampled resolution, finished with a dark contour,
-// a soft top-to-bottom shade and a rim light, then quantised into the editable
-// indexed 256x512 sheet: a 4x4 grid of 64x128 cells holding sixteen frames.
+// Vector-drawn fighters for the whole built-in cast: Rex, nineteen enemies
+// and three bosses. Every character is painted with smooth canvas shapes
+// (gradients, tapered limbs, faces, hair, clothes and accessories) at a
+// supersampled resolution, finished with a dark contour, a soft top-to-bottom
+// shade and a rim light, then quantised into the editable indexed 256x512
+// sheet: a 4x4 grid of 64x128 cells holding sixteen frames.
 // The finished cast is saved on the device as the default characters.
 
 import {
@@ -310,69 +310,41 @@ const STYLES = {
     pants: { kind: 'long', main: '#f5f0e4', shade: '#c9c2b2' },
     shoes: { kind: 'bare' }
   },
-  'boss-titan': {
+  // The three bosses: Black Dragon, Iron Jaw and Crusher King. Their art
+  // comes from the PNG sprite sheets in characters/; these painted versions
+  // are the fallback if a sheet cannot load.
+  'boss-dragon': {
+    skin: SKIN.pale,
+    build: { w: 1.08, h: 1.05, arm: 1.1, leg: 1.06, head: 1.02 },
+    hair: { style: 'mask', color: '#111827', hi: '#374151', accent: '#e11d48' },
+    facial: { eyeGlow: '#f97316' },
+    top: { kind: 'gi', main: '#0f172a', shade: '#020617', accent: '#e11d48', trim: '#e11d48', sleeves: 'long' },
+    gloves: { main: '#020617', shade: '#000000' },
+    pants: { kind: 'long', main: '#0f172a', shade: '#020617', trim: '#e11d48' },
+    shoes: { kind: 'boot', main: '#020617', sole: '#e11d48', accent: '#e11d48' },
+    energy: '#f97316'
+  },
+  'boss-ironjaw': {
+    skin: SKIN.metal,
+    metal: true,
+    build: { w: 1.22, h: 1.05, arm: 1.2, leg: 1.09, head: 1.04 },
+    hair: { style: 'helmet', color: '#8f9bb0', hi: '#dbe6f5', accent: '#ef4444' },
+    facial: { eyeGlow: '#ff4d4d', beard: '#4b5563' },
+    top: { kind: 'armor', main: '#4b5563', shade: '#1f2937', accent: '#e11d48', trim: '#d1d5db', sleeves: 'long' },
+    gloves: { main: '#8f9bb0', shade: '#55617a' },
+    pants: { kind: 'long', main: '#374151', shade: '#111827' },
+    shoes: { kind: 'boot', main: '#1f2937', sole: '#000000', accent: '#d1d5db' },
+    chain: '#c0c6d4'
+  },
+  'boss-crusher': {
     skin: SKIN.tan,
-    build: { w: 1.24, h: 1.07, arm: 1.25, leg: 1.11, head: 1.03 },
+    build: { w: 1.26, h: 1.07, arm: 1.26, leg: 1.12, head: 1.03 },
     hair: { style: 'crown', color: '#f2c14e', hi: '#ffe79a', accent: '#d7263d' },
     facial: { beard: '#2b1d14' },
     top: { kind: 'bare', main: '#b91c1c', shade: '#7f1220', accent: '#f2c14e', trim: '#f2c14e', sleeves: 'none' },
     gloves: { main: '#f2c14e', shade: '#a87b1f' },
-    pants: { kind: 'long', main: '#7f1d1d', shade: '#4c0f12', trim: '#f2c14e' },
+    pants: { kind: 'long', main: '#3b1f4e', shade: '#1f0f2b', trim: '#f2c14e' },
     shoes: { kind: 'boot', main: '#2b1d14', sole: '#f2c14e', accent: '#f2c14e' }
-  },
-  'boss-viper': {
-    skin: SKIN.pale,
-    build: { w: 0.95, h: 1.05, arm: 0.98, leg: 1.06, head: 1 },
-    hair: { style: 'ponytail', color: '#111111', hi: '#3c3c3c', tie: '#2ecc71' },
-    top: { kind: 'coat', main: '#14532d', shade: '#0a2e19', accent: '#2ecc71', trim: '#2ecc71', sleeves: 'long' },
-    gloves: { main: '#0a2e19', shade: '#05160c' },
-    pants: { kind: 'long', main: '#0a2e19', shade: '#05160c' },
-    shoes: { kind: 'boot', main: '#0a2e19', sole: '#2ecc71', accent: '#2ecc71' }
-  },
-  'boss-ironjaw': {
-    skin: SKIN.brown,
-    build: { w: 1.22, h: 1.05, arm: 1.2, leg: 1.09, head: 1.04 },
-    hair: { style: 'bald', color: '#2b2b2b', band: '#4b5563', bandHi: '#8a94a6' },
-    facial: { beard: '#6b7280', shades: true },
-    top: { kind: 'jacket', main: '#3b3f4a', shade: '#1f2229', accent: '#c0c6d4', trim: '#c0c6d4', sleeves: 'long' },
-    gloves: { main: '#4b5563', shade: '#2b313c' },
-    pants: { kind: 'long', main: '#262a33', shade: '#14161b' },
-    shoes: { kind: 'boot', main: '#1b1d23', sole: '#000000', accent: '#c0c6d4' },
-    chain: '#c0c6d4'
-  },
-  'boss-wolf': {
-    skin: SKIN.tan,
-    build: { w: 0.98, h: 1.06, arm: 1, leg: 1.06, head: 1 },
-    hair: { style: 'mask', color: '#1e2a5a', hi: '#3f55a8', accent: '#c9d4f0' },
-    facial: { eyeGlow: '#7fd0ff' },
-    top: { kind: 'gi', main: '#141c3d', shade: '#0a1027', accent: '#7fd0ff', trim: '#7fd0ff', sleeves: 'long' },
-    gloves: { main: '#0a1027', shade: '#050817' },
-    pants: { kind: 'long', main: '#141c3d', shade: '#0a1027' },
-    shoes: { kind: 'boot', main: '#141c3d', sole: '#000000', accent: '#7fd0ff' }
-  },
-  'boss-chaos': {
-    skin: SKIN.metal,
-    metal: true,
-    build: { w: 1.18, h: 1.07, arm: 1.2, leg: 1.09, head: 1.03 },
-    hair: { style: 'helmet', color: '#5a6b3a', hi: '#8ea35c', accent: '#e63946' },
-    facial: { eyeGlow: '#ff4d4d' },
-    top: { kind: 'armor', main: '#3f4a2a', shade: '#222a15', accent: '#e63946', trim: '#f2c14e', sleeves: 'long' },
-    gloves: { main: '#222a15', shade: '#12160b' },
-    pants: { kind: 'long', main: '#2b3320', shade: '#151a0e', trim: '#e63946' },
-    shoes: { kind: 'boot', main: '#222a15', sole: '#000000', accent: '#e63946' }
-  },
-  // The boss wave's punk: the same street punk build in its own colours, with
-  // a burning red mohawk and black-and-gold gear so it stands apart from the
-  // green-haired punks around it.
-  'boss-punk': {
-    skin: SKIN.tan,
-    build: { w: 1.1, h: 1.04, arm: 1.1, leg: 1.06, head: 1.02 },
-    hair: { style: 'mohawk', color: '#e11d48', hi: '#fda4af' },
-    facial: { shades: true, beard: '#2b1d14' },
-    top: { kind: 'vest', main: '#1f2937', shade: '#111827', accent: '#f2c14e', accentShade: '#a87b1f' },
-    gloves: { main: '#f2c14e', shade: '#a87b1f' },
-    pants: { kind: 'long', main: '#1b1b27', shade: '#0d0d15', trim: '#f2c14e' },
-    shoes: { kind: 'boot', main: '#2b1d14', sole: '#f2c14e', accent: '#e11d48' }
   }
 };
 
@@ -1008,7 +980,7 @@ function drawHairBack(ctx, theme, hx, hy, rx, ry) {
     ctx.fill();
     ctx.globalAlpha = 1;
   } else if (hair.style === 'mask' && hair.accent) {
-    // Wolf ears on the hood (NIGHT WOLF).
+    // Dragon horns on the masked boss (BLACK DRAGON).
     ctx.fillStyle = hair.color;
     ctx.strokeStyle = line;
     ctx.lineWidth = 1;
@@ -1922,7 +1894,7 @@ async function buildAllBuiltinCharactersFromSheets() {
 
 // The default cast is saved on the device and remembered for later launches:
 // it is rebuilt only when this version changes with the art.
-const DEFAULTS_VERSION = 3;
+const DEFAULTS_VERSION = 4;
 const DEFAULTS_STORAGE_KEY = 'street-brawl-maker.defaults.v1';
 
 function saveDefaultCast(cast) {

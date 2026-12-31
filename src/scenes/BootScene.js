@@ -1,5 +1,5 @@
 // First scene: prepares the editable character sheets (from the PNG sprite
-// sheets in characters/ and the painted bosses) and prop library, then hands
+// sheets in characters/, with painted fallbacks) and prop library, then hands
 // over to the brawl.
 
 import { ensureCharacterStoreLoaded } from '../art/characterArt.js';
