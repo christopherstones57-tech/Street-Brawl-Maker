@@ -810,7 +810,6 @@ function decodeDlcCharacters(list) {
     if (!pixels) continue;
     out.push({
       name: typeof item.name === 'string' ? item.name.trim().slice(0, 40) : '',
-      role: item.role === 'boss' ? 'boss' : 'enemy',
       frameCount: item.frameCount,
       pixels,
       palette: restorePalette(item.palette),

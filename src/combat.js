@@ -158,10 +158,10 @@ export const BREAKABLE = {
 
 // Boss special attacks: every so often a boss winds up with a flashing
 // telegraph, then either dashes fast across the lane or slams the ground to
-// send a shockwave out along the street that has to be jumped over.
+// send a shockwave out along the street that has to be jumped over. A boss
+// spends some of its attack turns on its special instead of a basic attack.
 export const BOSS_SPECIAL = {
   windupMs: 950,
-  triggerRangeX: 430,
   firstMin: 2200,
   firstMax: 3600,
   cooldownMin: 4200,
@@ -180,18 +180,16 @@ export const BOSS_SPECIAL = {
   // waiting to spawn) it gets restless: it runs about faster and fires its
   // special moves far more often.
   aloneSpeedMul: 1.55,
-  aloneTriggerRangeX: 640,
   aloneFirstMin: 900,
   aloneFirstMax: 1700,
   aloneCooldownMin: 2300,
   aloneCooldownMax: 3800,
   aloneAttackCooldownMul: 0.55,
   // When a boss is getting beaten easily (far less health than the player, or
-  // taking a run of hits), it gets desperate: shorter waits, a wider trigger
-  // range and a quicker wind-up.
+  // taking a run of hits), it gets desperate: shorter waits and a quicker
+  // wind-up.
   beatenFirstMin: 800,
   beatenFirstMax: 1600,
-  beatenTriggerRangeX: 640,
   beatenCooldownMul: 0.5,
   beatenWindupMul: 0.75
 };
@@ -202,7 +200,6 @@ export const BOSS_SPECIAL = {
 // hits). Heavier enemies slam a short shockwave; everyone else dashes.
 export const ENEMY_SPECIAL = {
   windupMs: 800,
-  triggerRangeX: 250,
   firstMin: 4200,
   firstMax: 6800,
   cooldownMin: 5600,
@@ -219,7 +216,6 @@ export const ENEMY_SPECIAL = {
   laneTolerance: 22,
   beatenFirstMin: 900,
   beatenFirstMax: 1800,
-  beatenTriggerRangeX: 430,
   beatenCooldownMul: 0.4,
   beatenWindupMul: 0.8
 };

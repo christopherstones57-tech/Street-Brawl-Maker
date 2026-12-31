@@ -637,11 +637,12 @@ export class Enemy extends Fighter {
       const frames = this.attackFrames(def);
       const idx = this.stateTime < def.activeStart ? 0 : Math.min(frames.length - 1, 1);
       this.playFrame(frames[idx]);
-      // Kicks and flying kicks step into the blow; a flying kick lunges
-      // forward until it connects or its active window closes.
+      // Kicks and flying kicks step into the blow once their active window
+      // opens, until they connect.
       const lunging =
         this.attackKind !== 'punch' &&
         this.hitSet.size === 0 &&
+        this.stateTime >= def.activeStart &&
         this.stateTime < def.activeEnd;
       this.setVelocityX(lunging ? this.facing * (def.lunge || 0) : 0);
       if (this.stateTime >= def.duration) {

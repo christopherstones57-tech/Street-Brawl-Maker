@@ -570,7 +570,7 @@ export const characterStore = {
       palette: data.palette,
       frameCount: data.frameCount,
       shapes: data.shapes
-    }, data.role === 'boss' ? 'boss' : 'enemy');
+    }, 'enemy');
     characters.set(id, char);
     return char;
   },
