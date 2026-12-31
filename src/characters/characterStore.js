@@ -457,24 +457,40 @@ export const characterStore = {
     return template.hash === characterFingerprint(char);
   },
 
-  /// Put every built-in character back to the sheet, palette, shapes, name and
-  /// frame count it shipped with, undoing anything done to it in the editor.
-  /// Characters made or imported in the editor are left as they are. Returns
-  /// how many built-in characters were restored.
-  restoreDefaultBuiltins() {
-    let count = 0;
-    for (const [id, template] of builtinTemplates) {
-      characters.set(id, makeCharacter(id, template.name, template, template.role));
-      count += 1;
+  /// Put the cast back to the built-in characters only: every built-in is
+  /// reset to the sheet, palette, shapes, name and frame count it shipped
+  /// with and every character made or imported in the editor is removed.
+  /// Returns how many built-in characters are in the restored cast.
+  resetToDefaultBuiltins() {
+    characterStore.restore([]);
+    return builtinTemplates.size;
+  },
+
+  /// Remove a character from the whole game. The playable fighter cannot be
+  /// deleted so the brawl always has its hero. Returns true when it was
+  /// removed.
+  deleteCharacter(id) {
+    if (!characters.has(id) || id === 'player') return false;
+    characters.delete(id);
+    return true;
+  },
+
+  /// The built-in characters that have been deleted from the cast, so a save
+  /// can leave them out instead of bringing them back on load.
+  removedBuiltinIds() {
+    const out = [];
+    for (const id of builtinTemplates.keys()) {
+      if (id !== 'player' && !characters.has(id)) out.push(id);
     }
-    return count;
+    return out;
   },
 
   /// Replace the stored characters with saved entries (pixels and palette
   /// already decoded). Built-in characters missing from the list are rebuilt
-  /// from the current templates so the cast is always complete and in roster
-  /// order. Returns false when nothing usable was supplied.
-  restore(list) {
+  /// from the current templates, except any listed as deleted, so the cast is
+  /// always complete and in roster order. Returns false when nothing usable
+  /// was supplied.
+  restore(list, removedBuiltinIds) {
     if (!Array.isArray(list)) return false;
     const next = new Map();
     for (const entry of list) {
@@ -506,8 +522,15 @@ export const characterStore = {
     }
     if (next.size === 0 && builtinTemplates.size === 0) return false;
 
+    const removed = new Set(
+      Array.isArray(removedBuiltinIds)
+        ? removedBuiltinIds.filter((id) => typeof id === 'string' && id !== 'player')
+        : []
+    );
+
     const ordered = new Map();
     for (const [id, template] of builtinTemplates) {
+      if (removed.has(id)) continue;
       if (next.has(id)) ordered.set(id, next.get(id));
       else ordered.set(id, makeCharacter(id, template.name, template, template.role));
     }

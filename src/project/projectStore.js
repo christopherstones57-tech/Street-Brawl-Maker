@@ -14,7 +14,8 @@ import {
 import { isBuiltinCharacterId } from '../characters/roster.js';
 import { propStore, PROP_MAX_SIZE } from '../props/propStore.js';
 import { buildBuiltinProps } from '../art/propArt.js';
-import { stageStore, isLegacyDemoStage } from '../stage/stageStore.js';
+import { RETIRED_DEMO_PROPS } from '../art/demoArt.js';
+import { stageStore, isLegacyDemoStage, isDemoDefaultStage } from '../stage/stageStore.js';
 import {
   getMusicVolume,
   musicEnabled,
@@ -190,6 +191,7 @@ export function serializeProject() {
     version: PROJECT_FILE_VERSION,
     savedAt: new Date().toISOString(),
     characters,
+    removedCharacters: characterStore.removedBuiltinIds(),
     props,
     stage: cloneStage(stageStore.stage),
     settings: {
@@ -250,6 +252,10 @@ function prepareProps(list) {
     if (!item || typeof item !== 'object') continue;
     const id = typeof item.id === 'string' ? item.id.trim() : '';
     if (!id || id.length > 60) continue;
+    // The baked street dog and the retired code-drawn houses and props are no
+    // longer part of the built-in library; drop them from older saves so the
+    // prop editor and streets only show the real artwork.
+    if (item.builtin && (id === 'dog' || RETIRED_DEMO_PROPS[id])) continue;
     const width = Math.round(Number(item.width));
     const height = Math.round(Number(item.height));
     if (
@@ -321,7 +327,10 @@ export function applyProject(data) {
     return { ok: false, error: 'That project file has no readable props.' };
   }
 
-  if (!characterStore.restore(characters)) {
+  const removedCharacters = Array.isArray(data.removedCharacters)
+    ? data.removedCharacters.filter((id) => typeof id === 'string')
+    : [];
+  if (!characterStore.restore(characters, removedCharacters)) {
     return { ok: false, error: 'Could not load the characters in that project.' };
   }
   if (!propStore.restore(props)) {
@@ -330,8 +339,10 @@ export function applyProject(data) {
   if (!stageStore.restore(stage)) {
     return { ok: false, error: 'Could not load the stage in that project.' };
   }
-  const legacyDemoArt = data.version < 4;
-  if (legacyDemoArt && isLegacyDemoStage(stage)) {
+  // The built-in demo street is gone from the app: an untouched demo (or
+  // older) default street is swapped for the empty road a new project starts
+  // from.
+  if (isLegacyDemoStage(stage) || isDemoDefaultStage(stage)) {
     stageStore.init();
   }
 

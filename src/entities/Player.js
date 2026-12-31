@@ -355,9 +355,13 @@ export class Player extends Fighter {
     this.state = 'flyingKick';
     this.stateTime = 0;
     this.hitSet.clear();
-    if (this.grounded) this.setAirborne();
+    // Only a kick from the ground jumps: in mid-air it adds forward speed
+    // without launching the jump any higher.
+    if (this.grounded) {
+      this.setAirborne();
+      this.setVelocityY(PHYSICS.flyJump);
+    }
     this.setVelocityX(this.facing * PHYSICS.flySpeed);
-    this.setVelocityY(PHYSICS.flyJump);
     this.playFrame(this.animSet.flyingKick[0]);
     playSfx('flyingKick');
     haptic('tick');

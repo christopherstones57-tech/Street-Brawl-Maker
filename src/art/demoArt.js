@@ -3,8 +3,7 @@
 // join the built-in prop library and the default stage places them along the
 // street, while the clouds and animated skyline pictures back its layers.
 // Decoding is asynchronous (gzip), so BootScene awaits ensureDemoArtLoaded()
-// before the prop store is filled; everything falls back to the code-drawn
-// art when the data cannot be decoded.
+// before the prop store is filled.
 
 import { PALETTE_SIZE, hexToRgb } from '../characters/characterStore.js';
 import { DEMO_ART_CHUNKS } from './demoArtData.js';
@@ -41,12 +40,25 @@ export const DEMO_ROADSIDE_IDS = [
   'ladder-red'
 ];
 
-export const DEMO_EXTRA_IDS = ['dog'];
+/// The code-drawn built-in props that were replaced by the baked artwork.
+/// Saved projects drop them from the prop library, and placed ones in a stage
+/// are swapped for the demo prop named here so older streets show the real
+/// artwork instead of the retired drawings.
+export const RETIRED_DEMO_PROPS = {
+  'brick-house': 'house-peach',
+  storefront: 'shop-fruit',
+  hotel: 'baths',
+  arcade: 'video-arcade',
+  office: 'highrise',
+  bench: 'street-bench',
+  'fire-hydrant': 'hydrant',
+  'telephone-box': 'phone-box',
+  tree: 'tree-oak'
+};
 
 export const DEMO_LAYER_KEYS = {
   clouds: 'builtin:clouds',
-  skyline: 'builtin:skyline',
-  windmill: 'builtin:windmill'
+  skyline: 'builtin:skyline'
 };
 
 const demoProps = [];
@@ -212,8 +224,11 @@ async function decodeAllChunks() {
 
     for (const item of header.props || []) {
       const block = nextBlock(item.len);
+      // The street dog was dropped from the game; skip its baked prop.
+      if (item.id === 'dog') continue;
       const pixels = readPixels(block, item);
-      // The library already has a code-drawn 'bench': keep both.
+      // The demo bench is kept as street-bench so it cannot clash with the
+      // retired code-drawn bench id.
       const id = item.id === 'bench' ? 'street-bench' : item.id;
       props.push({
         id,
@@ -234,8 +249,6 @@ async function decodeAllChunks() {
 
     const skyline = takeAnimation(header.skyline, nextBlock);
     if (skyline) layers.set('skyline', skyline);
-    const windmill = takeAnimation(header.windmill, nextBlock);
-    if (windmill) layers.set('windmill', windmill);
   }
   return { props, scales, layers };
 }
@@ -283,7 +296,7 @@ export function demoArtScale(propId) {
 }
 
 /// Resolve a built-in demo layer picture: the clouds (fair or storm by the
-/// stage weather), the static skyline flags or the animated windmill.
+/// stage weather) or the animated skyline with its flapping flags.
 export function getDemoLayerAsset(value, weatherId) {
   if (value === DEMO_LAYER_KEYS.clouds) {
     const stormy = weatherId === 'rain' || weatherId === 'storm';
@@ -293,21 +306,19 @@ export function getDemoLayerAsset(value, weatherId) {
   if (value === DEMO_LAYER_KEYS.skyline) {
     const asset = demoLayers.get('skyline');
     if (!asset || !asset.frames[0]) return null;
+    if (asset.frames.length > 1) {
+      return {
+        type: 'animated',
+        gif: {
+          width: asset.width,
+          height: asset.height,
+          frames: asset.frames,
+          delays: asset.delays,
+          total: asset.total
+        }
+      };
+    }
     return { type: 'still', canvas: asset.frames[0], width: asset.width, height: asset.height };
-  }
-  if (value === DEMO_LAYER_KEYS.windmill) {
-    const asset = demoLayers.get('windmill');
-    if (!asset) return null;
-    return {
-      type: 'animated',
-      gif: {
-        width: asset.width,
-        height: asset.height,
-        frames: asset.frames,
-        delays: asset.delays,
-        total: asset.total
-      }
-    };
   }
   return null;
 }

@@ -20,6 +20,7 @@ import {
   SHAPE_VIEW,
   MIN_SHAPE,
   framePixelIndex,
+  frameTextureKey,
   swapCharacterFrames,
   deleteCharacterFrame,
   insertBlankFrameAfter,
@@ -30,6 +31,7 @@ import {
 } from '../characters/characterStore.js';
 import { drawFrame } from '../characters/characterRenderer.js';
 import { ensureCharacterStore } from '../art/characterArt.js';
+import { stageStore } from '../stage/stageStore.js';
 import { canvasToIndexed } from '../props/quantize.js';
 import { cellRect } from '../props/imageImport.js';
 import { saveProject } from '../project/projectStore.js';
@@ -85,6 +87,7 @@ export class EditorScene extends Phaser.Scene {
     if (this.shapeTarget === undefined) this.shapeTarget = 'hitbox';
     if (this.rosterOpen === undefined) this.rosterOpen = false;
     if (this.rosterPage === undefined) this.rosterPage = 0;
+    if (this.rosterConfirm === undefined) this.rosterConfirm = null;
     if (this.arrangeMode === undefined) this.arrangeMode = false;
     if (this.swapSource === undefined) this.swapSource = null;
     if (this.sheetPending === undefined) this.sheetPending = null;
@@ -100,6 +103,7 @@ export class EditorScene extends Phaser.Scene {
     this.extraTextureKeys = [];
     this.rosterOpen = false;
     this.rosterPage = 0;
+    this.rosterConfirm = null;
     this.arrangeMode = false;
     this.swapSource = null;
     this.sheetPending = null;
@@ -614,6 +618,7 @@ export class EditorScene extends Phaser.Scene {
 
   closeRoster() {
     this.rosterOpen = false;
+    this.rosterConfirm = null;
     this.stopInteraction();
     this.buildUI();
   }
@@ -1055,17 +1060,121 @@ export class EditorScene extends Phaser.Scene {
     this.selectCharacter(id);
   }
 
-  /// Put every built-in character back to the art, palette and attack boxes it
-  /// shipped with, undoing edits and imports made to it. Characters created or
-  /// imported in the editor are kept as they are.
-  restoreDefaultCharacters() {
-    const count = characterStore.restoreDefaultBuiltins();
+  /// Ask before deleting a character from the whole game.
+  askDeleteCharacter(id) {
+    const char = characterStore.get(id);
+    if (!char) return;
+    if (id === 'player') {
+      this.showToast('THE PLAYER CANNOT BE DELETED');
+      return;
+    }
+    this.rosterConfirm = { type: 'delete', id };
+    this.stopInteraction();
+    haptic('tick');
+    this.buildUI();
+  }
+
+  /// Ask before resetting the cast to the built-in characters only.
+  askRestoreCharacters() {
+    this.rosterConfirm = { type: 'restore' };
+    this.stopInteraction();
+    haptic('tick');
+    this.buildUI();
+  }
+
+  cancelRosterConfirm() {
+    this.rosterConfirm = null;
+    this.stopInteraction();
+    haptic('tick');
+    this.buildUI();
+  }
+
+  confirmRosterAction() {
+    const action = this.rosterConfirm;
+    this.rosterConfirm = null;
+    if (!action) return;
+    if (action.type === 'delete') this.deleteCharacterById(action.id);
+    else if (action.type === 'restore') this.restoreCharacters();
+  }
+
+  /// Drop a deleted character's runtime frame textures from the texture
+  /// manager so nothing of it is left behind.
+  removeCharacterTextures(id) {
+    for (let slot = 0; slot < FRAME_COUNT; slot++) {
+      const key = frameTextureKey(id, slot);
+      if (this.textures.exists(key)) this.textures.remove(key);
+    }
+  }
+
+  /// Delete a character from the entire game: it leaves the cast and the
+  /// brawl roster and is removed from every stage wave that spawns it.
+  deleteCharacterById(id) {
+    const char = characterStore.get(id);
+    if (!char) return;
+    if (!characterStore.deleteCharacter(id)) {
+      this.showToast('THE PLAYER CANNOT BE DELETED');
+      return;
+    }
+    stageStore.removeCharacter(id);
+    this.removeCharacterTextures(id);
+    if (this.selectedCharId === id) {
+      this.selectedCharId = 'player';
+      this.selectedFrame = 0;
+      this.mode = 'pixels';
+      this.tool = 'draw';
+      this.brush = 1;
+      this.page = 0;
+      this.selectedSlot = 1;
+      this.arrangeMode = false;
+      this.swapSource = null;
+      this.previewOffset = 0;
+      this.previewStep = 0;
+      this.previewClock = 0;
+      this.lastPreviewStep = -1;
+    }
+    const ids = characterStore.ids();
+    const pages = Math.max(1, Math.ceil(ids.length / 8));
+    this.rosterPage = Phaser.Math.Clamp(this.rosterPage, 0, pages - 1);
+    this.stopInteraction();
+    playSfx('ko');
+    haptic('impact');
+    this.buildUI();
+    this.showToast(`${char.name} DELETED`);
+  }
+
+  /// Put the cast back to the default built-in characters only: every built-in
+  /// is reset to its shipped art and every character made or imported in the
+  /// editor is removed from the game.
+  restoreCharacters() {
+    const removedIds = characterStore.ids().filter((id) => !characterStore.isBuiltin(id));
+    const count = characterStore.resetToDefaultBuiltins();
+    for (const id of removedIds) {
+      stageStore.removeCharacter(id);
+      this.removeCharacterTextures(id);
+    }
+    if (!characterStore.get(this.selectedCharId)) {
+      this.selectedCharId = 'player';
+      this.selectedFrame = 0;
+      this.mode = 'pixels';
+      this.tool = 'draw';
+      this.brush = 1;
+      this.page = 0;
+      this.selectedSlot = 1;
+      this.previewOffset = 0;
+      this.previewStep = 0;
+      this.previewClock = 0;
+      this.lastPreviewStep = -1;
+    }
+    this.rosterPage = 0;
     this.swapSource = null;
+    this.arrangeMode = false;
     this.stopInteraction();
     playSfx('special');
     haptic('impact');
     this.buildUI();
-    this.showToast(`${count} DEFAULT CHARACTERS RESTORED`);
+    const extra =
+      removedIds.length > 0 ? ` - ${removedIds.length} CUSTOM REMOVED` : '';
+    this.showToast(`${count} DEFAULT CHARACTERS RESTORED${extra}`);
   }
 
   roleTag(char) {
@@ -1114,10 +1223,11 @@ export class EditorScene extends Phaser.Scene {
     const rows = 2;
     const gap = 6;
     const pageY = py + panelH - 40;
+    const actionY = pageY - 34;
     const gridX = px + 10;
     const gridY = py + 42;
     const gridW = panelW - 20;
-    const gridH = pageY - 8 - gridY;
+    const gridH = actionY - 8 - gridY;
     const cellW = Math.floor((gridW - gap * (cols - 1)) / cols);
     const cellH = Math.floor((gridH - gap * (rows - 1)) / rows);
 
@@ -1185,6 +1295,31 @@ export class EditorScene extends Phaser.Scene {
         color: tagColor
       }).setOrigin(0.5);
       modal.add([name, role]);
+
+      // Red X on the card deletes that character from the whole game.
+      if (id !== 'player') {
+        const delSize = Math.max(16, Math.min(20, Math.floor(cellW * 0.24)));
+        const dx = cx + cellW - delSize - 3;
+        const dy = cy + 3;
+        const delRect = this.add
+          .rectangle(dx + delSize / 2, dy + delSize / 2, delSize, delSize, 0x2b1418, 1)
+          .setStrokeStyle(1, COL.hit, 0.95);
+        delRect.setInteractive(
+          new Phaser.Geom.Rectangle(0, 0, delSize, delSize),
+          Phaser.Geom.Rectangle.Contains
+        );
+        delRect.on('pointerdown', (pointer, lx, ly, event) => {
+          if (event && event.stopPropagation) event.stopPropagation();
+          playSfx('click');
+          this.askDeleteCharacter(id);
+        });
+        const delLabel = this.makeText(dx + delSize / 2, dy + delSize / 2, 'X', {
+          fontStyle: 'bold',
+          fontSize: '10px',
+          color: '#fecdd3'
+        }).setOrigin(0.5);
+        modal.add([delRect, delLabel]);
+      }
     }
 
     this.addModalButton(modal, px + 14, pageY, 34, 28, '<', () => {
@@ -1197,32 +1332,128 @@ export class EditorScene extends Phaser.Scene {
       this.rosterPage += 1;
       this.buildUI();
     }, 13);
-
-    // Undo every edit to the built-in cast: the roster redraws with the
-    // restored art as soon as it is tapped.
-    const pageRowX = px + 14 + 34 + 6;
-    const restoreW = 118;
-    const restoreX = px + panelW - 14 - 34 - 6 - restoreW;
-    const restoreBtn = this.addModalButton(
-      modal,
-      restoreX,
-      pageY,
-      restoreW,
-      28,
-      'RESTORE DEFAULTS',
-      () => this.restoreDefaultCharacters(),
-      8
-    );
-    restoreBtn.rect.setStrokeStyle(1, COL.gold, 0.85);
-    restoreBtn.text.setColor('#fde68a');
-
     const pageText = this.makeText(
-      Math.round((pageRowX + restoreX) / 2),
+      px + panelW / 2,
       pageY + 14,
       `PAGE ${this.rosterPage + 1}/${totalPages}`,
       { fontStyle: 'bold', fontSize: '10px', color: '#94a3b8' }
     ).setOrigin(0.5);
     modal.add(pageText);
+
+    // Reset the cast to the built-in defaults, removing every custom
+    // character; the red X on a card deletes that character.
+    const restoreW = Math.min(196, Math.floor((panelW - 28) * 0.6));
+    const restoreBtn = this.addModalButton(
+      modal,
+      px + 14,
+      actionY,
+      restoreW,
+      28,
+      'RESTORE CHARACTERS',
+      () => this.askRestoreCharacters(),
+      8
+    );
+    restoreBtn.rect.setStrokeStyle(1, COL.gold, 0.85);
+    restoreBtn.text.setColor('#fde68a');
+    const hintX = px + 14 + restoreW + 8;
+    if (hintX < px + panelW - 20) {
+      const hint = this.makeText(
+        hintX,
+        actionY + 14,
+        'TAP THE RED X ON A CARD\nTO DELETE THAT CHARACTER',
+        {
+          fontStyle: 'bold',
+          fontSize: '7px',
+          color: '#94a3b8',
+          lineSpacing: 2
+        }
+      ).setOrigin(0, 0.5);
+      modal.add(hint);
+    }
+
+    if (this.rosterConfirm) this.buildRosterConfirm(modal);
+  }
+
+  /// Confirmation panel over the roster for deleting a character or restoring
+  /// the cast to the built-in characters only.
+  buildRosterConfirm(modal) {
+    const w = this.scale.width;
+    const h = this.scale.height;
+    const action = this.rosterConfirm;
+    const char = action.type === 'delete' ? characterStore.get(action.id) : null;
+    const danger = action.type === 'delete';
+    const dim = this.add.rectangle(w / 2, h / 2, w, h, 0x050912, 0.78);
+    dim.setInteractive(
+      new Phaser.Geom.Rectangle(0, 0, w, h),
+      Phaser.Geom.Rectangle.Contains
+    );
+    dim.on('pointerdown', (pointer, lx, ly, event) => {
+      if (event && event.stopPropagation) event.stopPropagation();
+    });
+    modal.add(dim);
+
+    const boxW = Math.min(w - 40, 330);
+    const boxH = 158;
+    const bx = Math.round((w - boxW) / 2);
+    const by = Math.round((h - boxH) / 2);
+    modal.add(
+      this.add
+        .rectangle(bx + boxW / 2, by + boxH / 2, boxW, boxH, COL.panel, 1)
+        .setStrokeStyle(2, danger ? COL.hit : COL.gold, 1)
+    );
+
+    const name = char ? char.name.slice(0, 16) : 'CHARACTER';
+    modal.add(
+      this.makeText(w / 2, by + 28, danger ? `DELETE ${name}?` : 'RESTORE CHARACTERS?', {
+        fontStyle: 'bold',
+        fontSize: '14px',
+        color: danger ? '#fecdd3' : '#fde68a'
+      }).setOrigin(0.5)
+    );
+    const message = danger
+      ? 'It is removed from the whole game,\nincluding every stage wave that spawns it.'
+      : 'Built-ins go back to their defaults.\nEvery new or imported character is removed.';
+    modal.add(
+      this.makeText(w / 2, by + 68, message, {
+        fontSize: '10px',
+        color: '#cbd5e1',
+        align: 'center',
+        lineSpacing: 4
+      }).setOrigin(0.5)
+    );
+
+    const btnW = Math.floor((boxW - 24 - 10) / 2);
+    const btnY = by + boxH - 44;
+    const cancel = this.addModalButton(
+      modal,
+      bx + 12,
+      btnY,
+      btnW,
+      32,
+      'CANCEL',
+      () => this.cancelRosterConfirm(),
+      10
+    );
+    cancel.rect.setStrokeStyle(1, COL.borderLight, 1);
+    const confirm = this.addModalButton(
+      modal,
+      bx + 12 + btnW + 10,
+      btnY,
+      btnW,
+      32,
+      'CONFIRM',
+      () => this.confirmRosterAction(),
+      10
+    );
+    if (danger) {
+      confirm.rect.setFillStyle(0x2b1418, 1);
+      confirm.rect.setStrokeStyle(2, COL.hit, 1);
+      confirm.text.setColor('#fecdd3');
+    } else {
+      confirm.rect.setFillStyle(0x3b2f0b, 1);
+      confirm.rect.setStrokeStyle(2, COL.gold, 1);
+      confirm.text.setColor('#fde68a');
+    }
   }
 
   // -------------------------------------------------------- arrange frames

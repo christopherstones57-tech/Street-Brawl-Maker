@@ -194,6 +194,9 @@ export class BrawlScene extends Phaser.Scene {
       false,
       false
     );
+    // Fighters share the lane plane, so collisions separate sideways first:
+    // bodies touching on the same lane must never be pushed forward off it.
+    this.physics.world.forceX = true;
 
     const start = this.stage.start || { x: 220, y: GROUND_Y };
     this.player = new Player(this, start.x, start.y);
@@ -205,7 +208,8 @@ export class BrawlScene extends Phaser.Scene {
       this.physics.add.collider(this.enemyGroup, this.obstacleGroup);
     }
 
-    this.cameras.main.setBackgroundColor(0x14548f);
+    // A dark backdrop when the stage has no sky layer of its own.
+    this.cameras.main.setBackgroundColor(0x0b111d);
 
     this.setupKeyboard();
     this.applyLayout(this.scale.width, this.scale.height);
@@ -692,7 +696,7 @@ export class BrawlScene extends Phaser.Scene {
       const boss = this.pickBossType();
       if (boss) return boss;
     }
-    if (regular.length === 0) return 'enemy';
+    if (regular.length === 0) return characterStore.enemyIds()[0] || null;
     const topTier = regular.reduce(
       (high, id) => Math.max(high, enemyProfile(id).tier),
       1
@@ -738,6 +742,7 @@ export class BrawlScene extends Phaser.Scene {
         const id = characterStore.get(chosen[i])
           ? chosen[i]
           : this.pickEnemyType(waveNumber || 0, i, chosen.length);
+        if (!id) continue;
         const isBoss = Boolean(enemyProfile(id).boss);
         const boss = isBoss && !bossTaken;
         if (boss) bossTaken = true;
@@ -753,7 +758,9 @@ export class BrawlScene extends Phaser.Scene {
       // spawn is the boss, any further spawns are the wave's usual enemies.
       const boss = Boolean(wave.boss) && i === 0;
       const bossId = boss ? this.pickBossType() : null;
-      pushSpot(bossId || this.pickEnemyType(waveNumber || 0, i, count), boss, i, count);
+      const charId = bossId || this.pickEnemyType(waveNumber || 0, i, count);
+      if (!charId) continue;
+      pushSpot(charId, boss, i, count);
     }
   }
 
@@ -903,15 +910,25 @@ export class BrawlScene extends Phaser.Scene {
   }
 
   /// Keep every live enemy inside the visible screen and the walkable lane so
-  /// a knocked-back, dashing or retreating fighter can never leave the view.
+  /// a knocked-back, dashing, retreating or colliding fighter can never leave
+  /// the view or slip off the front of the street.
   keepEnemyInArena(enemy) {
     if (!enemy || enemy.state === 'dead' || !enemy.body || !enemy.body.enable) return;
     const view = this.cameras.main.worldView;
-    const half = 34 * (enemy.depthScale || 1);
-    const minX = Math.max(48, view.left + half);
-    const maxX = Math.max(minX, Math.min(STAGE_WIDTH - 48, view.right - half));
+    const scale = enemy.depthScale || 1;
+    // A margin past the half sprite width so the whole enemy stays inside the
+    // screen and can never touch or cross the edge.
+    const side = 42 * scale;
+    const minX = Math.max(48, view.left + side);
+    const maxX = Math.max(minX, Math.min(STAGE_WIDTH - 48, view.right - side));
     if (!Number.isFinite(enemy.groundY)) enemy.groundY = this.player.groundY;
-    const lane = Phaser.Math.Clamp(enemy.groundY, LANE_MIN_Y, LANE_MAX_Y);
+    const spriteH = 128 * scale;
+    const minLane = Math.min(
+      LANE_MAX_Y,
+      Math.max(LANE_MIN_Y, view.top + spriteH)
+    );
+    const maxLane = Math.max(minLane, Math.min(LANE_MAX_Y, view.bottom - 8));
+    const lane = Phaser.Math.Clamp(enemy.groundY, minLane, maxLane);
     const x = Phaser.Math.Clamp(enemy.x, minX, maxX);
     if (!enemy.entered) {
       const limit = Math.max(160, (this.layout ? this.layout.viewW : 560) / 2 - 44);
@@ -920,7 +937,11 @@ export class BrawlScene extends Phaser.Scene {
       }
     }
 
-    if (Math.abs(x - enemy.x) > 0.5 || Math.abs(lane - enemy.groundY) > 0.5) {
+    if (
+      Math.abs(x - enemy.x) > 0.5 ||
+      Math.abs(lane - enemy.groundY) > 0.5 ||
+      Math.abs(enemy.y - lane) > 0.5
+    ) {
       const vx = enemy.body.velocity ? enemy.body.velocity.x : 0;
       enemy.groundY = lane;
       enemy.body.reset(x, lane);

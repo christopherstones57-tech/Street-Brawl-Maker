@@ -13,11 +13,11 @@ import {
   BREAKABLE
 } from '../combat.js';
 import { propStore } from '../props/propStore.js';
-import { BUILDING_PROP_IDS, ROADSIDE_PROP_IDS } from '../art/propArt.js';
 import {
   DEMO_BUILDING_IDS,
   DEMO_ROADSIDE_IDS,
   DEMO_LAYER_KEYS,
+  RETIRED_DEMO_PROPS,
   demoArtScale,
   isDemoBuildingProp
 } from '../art/demoArt.js';
@@ -51,10 +51,26 @@ export function defaultScaleForProp(propId) {
 }
 
 export function defaultDepthForProp(propId) {
-  return BUILDING_PROP_IDS.includes(propId) || isDemoBuildingProp(propId) ? -50 : -24;
+  return isDemoBuildingProp(propId) ? -50 : -24;
 }
 
+/// A brand-new project is just the road: no sky, clouds, props, houses or
+/// enemies until the user builds their own street.
 function createDefaultStage() {
+  return {
+    width: STAGE_WIDTH,
+    weather: 'clear',
+    start: { x: 220, y: GROUND_Y },
+    layers: [],
+    props: [],
+    waves: []
+  };
+}
+
+/// The built-in demo street that used to be the default project, kept here
+/// only to recognise an untouched demo save so it can be swapped for the
+/// empty road above.
+function buildDemoDefaultStage() {
   const stage = {
     width: STAGE_WIDTH,
     weather: 'clear',
@@ -78,25 +94,13 @@ function createDefaultStage() {
         y: 10,
         scale: 4,
         image: DEMO_LAYER_KEYS.skyline
-      },
-      {
-        id: 'layer-windmill-1',
-        kind: 'skyline',
-        parallax: 0.25,
-        depth: -88,
-        y: 10,
-        scale: 4,
-        image: DEMO_LAYER_KEYS.windmill
       }
     ],
     props: [],
     waves: []
   };
 
-  let buildingIds = DEMO_BUILDING_IDS.filter((id) => propStore.get(id));
-  if (buildingIds.length === 0) {
-    buildingIds = BUILDING_PROP_IDS.filter((id) => propStore.get(id));
-  }
+  const buildingIds = DEMO_BUILDING_IDS.filter((id) => propStore.get(id));
   let cursor = -44;
   let i = 0;
   while (buildingIds.length > 0 && cursor < STAGE_WIDTH + 80) {
@@ -118,10 +122,7 @@ function createDefaultStage() {
     i++;
   }
 
-  let roadsideIds = DEMO_ROADSIDE_IDS.filter((id) => propStore.get(id));
-  if (roadsideIds.length === 0) {
-    roadsideIds = ROADSIDE_PROP_IDS.filter((id) => propStore.get(id));
-  }
+  const roadsideIds = DEMO_ROADSIDE_IDS.filter((id) => propStore.get(id));
   if (roadsideIds.length > 0) {
     let rx = 96;
     let n = 0;
@@ -142,23 +143,6 @@ function createDefaultStage() {
       }
       n++;
       rx += 150 + (n % 3) * 28;
-    }
-  }
-
-  if (propStore.get('dog')) {
-    const dogScale = defaultScaleForProp('dog');
-    for (const [idx, x] of [[1, 360], [2, 4380]]) {
-      stage.props.push({
-        id: `prop-d-${idx}`,
-        propId: 'dog',
-        x,
-        y: 24,
-        scale: dogScale,
-        depth: -23,
-        solid: false,
-        breakable: false,
-        health: BREAKABLE.defaultHealth
-      });
     }
   }
 
@@ -196,6 +180,26 @@ function createDefaultStage() {
 
 /// The default stage as it was built before the demo artwork was added, used
 /// to recognise untouched saves that can be upgraded to the new demo street.
+/// The old code-drawn houses and props are listed here by id and width so the
+/// check still works now that those props have been retired from the library.
+const LEGACY_BUILDINGS = [
+  ['brick-house', 88],
+  ['storefront', 96],
+  ['hotel', 90],
+  ['arcade', 84],
+  ['office', 88]
+];
+const LEGACY_ROADSIDE_IDS = [
+  'streetlight',
+  'tree',
+  'bench',
+  'fire-hydrant',
+  'trash-can',
+  'sign',
+  'telephone-box',
+  'parked-car'
+];
+
 function buildLegacyDefaultStage() {
   const stage = {
     width: STAGE_WIDTH,
@@ -209,15 +213,14 @@ function buildLegacyDefaultStage() {
     props: [],
     waves: []
   };
-  const buildingIds = BUILDING_PROP_IDS.filter((id) => propStore.get(id));
   let cursor = -44;
   let i = 0;
-  while (buildingIds.length > 0 && cursor < STAGE_WIDTH + 80) {
-    const prop = propStore.get(buildingIds[i % buildingIds.length]);
-    const w = prop.width * 2;
+  while (cursor < STAGE_WIDTH + 80) {
+    const [propId, propW] = LEGACY_BUILDINGS[i % LEGACY_BUILDINGS.length];
+    const w = propW * 2;
     stage.props.push({
       id: `prop-b-${i + 1}`,
-      propId: prop.id,
+      propId,
       x: Math.round(cursor + w / 2),
       y: 10,
       scale: 2,
@@ -229,32 +232,26 @@ function buildLegacyDefaultStage() {
     cursor += w - 10;
     i++;
   }
-  const roadsideIds = ROADSIDE_PROP_IDS.filter((id) => propStore.get(id));
-  if (roadsideIds.length > 0) {
-    let rx = 96;
-    let n = 0;
-    while (rx < STAGE_WIDTH - 40) {
-      const prop = propStore.get(roadsideIds[n % roadsideIds.length]);
-      if (prop) {
-        const isCar = prop.id === 'parked-car';
-        stage.props.push({
-          id: `prop-r-${n + 1}`,
-          propId: prop.id,
-          x: Math.round(rx),
-          y: isCar ? 62 : 22,
-          scale: 2,
-          depth: isCar ? -22 : -24,
-          solid: false,
-          breakable: false,
-          health: BREAKABLE.defaultHealth
-        });
-      }
-      n++;
-      rx += 150 + (n % 3) * 28;
-    }
+  let rx = 96;
+  let n = 0;
+  while (rx < STAGE_WIDTH - 40) {
+    const propId = LEGACY_ROADSIDE_IDS[n % LEGACY_ROADSIDE_IDS.length];
+    const isCar = propId === 'parked-car';
+    stage.props.push({
+      id: `prop-r-${n + 1}`,
+      propId,
+      x: Math.round(rx),
+      y: isCar ? 62 : 22,
+      scale: 2,
+      depth: isCar ? -22 : -24,
+      solid: false,
+      breakable: false,
+      health: BREAKABLE.defaultHealth
+    });
+    n++;
+    rx += 150 + (n % 3) * 28;
   }
   const addSolid = (propId, x, y) => {
-    if (!propStore.get(propId)) return;
     stage.props.push({
       id: `prop-o-${stage.props.length + 1}`,
       propId,
@@ -284,35 +281,55 @@ function buildLegacyDefaultStage() {
   return stage;
 }
 
-/// True when a saved stage is still the untouched original default street,
-/// so loading an older project can swap it for the built-in demo artwork.
-export function isLegacyDemoStage(saved) {
-  if (!saved || typeof saved !== 'object') return false;
-  const expected = buildLegacyDefaultStage();
-  const layerKey = (list) =>
-    (list || [])
+function stageShape(stage, dropDemoExtras) {
+  const layers = (stage.layers || []).filter(
+    (l) => l && (!dropDemoExtras || l.image !== 'builtin:windmill')
+  );
+  const props = (stage.props || []).filter(
+    (p) => p && (!dropDemoExtras || p.propId !== 'dog')
+  );
+  return {
+    weather: stage.weather,
+    start: stage.start ? `${stage.start.x}:${stage.start.y}` : '',
+    layers: layers
       .map((l) => [l.id, l.kind, l.parallax, l.depth, l.y, l.scale, l.image || null].join(':'))
-      .join('|');
-  const propKey = (list) =>
-    (list || [])
+      .join('|'),
+    props: props
       .map((p) =>
         [p.id, p.propId, p.x, p.y, p.scale, p.depth, !!p.solid, !!p.breakable, p.health].join(':')
       )
-      .join('|');
-  const waveKey = (list) =>
-    (list || [])
+      .join('|'),
+    waves: (stage.waves || [])
       .map((w) =>
         [w.id, w.x, w.y, w.count, !!w.boss, Array.isArray(w.enemies) ? w.enemies.join(',') : ''].join(':')
       )
-      .join('|');
-  const startKey = (s) => (s && s.start ? `${s.start.x}:${s.start.y}` : '');
+      .join('|')
+  };
+}
+
+function sameStageShape(saved, expected, dropDemoExtras) {
+  if (!saved || typeof saved !== 'object') return false;
+  const a = stageShape(saved, dropDemoExtras);
+  const b = stageShape(expected, false);
   return (
-    saved.weather === expected.weather &&
-    startKey(saved) === startKey(expected) &&
-    layerKey(saved.layers) === layerKey(expected.layers) &&
-    propKey(saved.props) === propKey(expected.props) &&
-    waveKey(saved.waves) === waveKey(expected.waves)
+    a.weather === b.weather &&
+    a.start === b.start &&
+    a.layers === b.layers &&
+    a.props === b.props &&
+    a.waves === b.waves
   );
+}
+
+/// True when a saved stage is still the untouched original default street.
+export function isLegacyDemoStage(saved) {
+  return sameStageShape(saved, buildLegacyDefaultStage(), false);
+}
+
+/// True when a saved stage is still the untouched built-in demo street (the
+/// houses and props version, with or without the old dog and windmill), so
+/// loading it can swap it for the empty road a new project starts from.
+export function isDemoDefaultStage(saved) {
+  return sameStageShape(saved, buildDemoDefaultStage(), true);
 }
 
 function finiteNumber(value, fallback) {
@@ -380,6 +397,8 @@ export const stageStore = {
     for (const item of saved.layers) {
       if (!item || typeof item !== 'object') continue;
       if (!LAYER_DEFS[item.kind]) continue;
+      // The old animated windmill layer was removed from the game.
+      if (item.image === 'builtin:windmill') continue;
       const def = LAYER_DEFS[item.kind];
       let id = typeof item.id === 'string' ? item.id.trim().slice(0, 60) : '';
       if (!id || used.has(id)) id = makeRestoreId('layer', used);
@@ -403,9 +422,15 @@ export const stageStore = {
     const propsList = [];
     for (const item of saved.props) {
       if (!item || typeof item !== 'object') continue;
-      const propId =
+      let propId =
         typeof item.propId === 'string' ? item.propId.trim().slice(0, 60) : '';
       if (!propId) continue;
+      // The street dog was removed from the game; retired code-drawn houses
+      // and props are swapped for the baked demo artwork so an older street
+      // shows the real pictures.
+      if (propId === 'dog') continue;
+      const retired = RETIRED_DEMO_PROPS[propId];
+      if (retired) propId = retired;
       const rawX = finiteNumber(item.x, NaN);
       const rawY = finiteNumber(item.y, NaN);
       if (!Number.isFinite(rawX) || !Number.isFinite(rawY)) continue;
@@ -416,12 +441,15 @@ export const stageStore = {
       const y = solid
         ? Math.max(LANE_MIN_Y + 4, Math.min(LANE_MAX_Y - 4, Math.round(rawY)))
         : Math.max(0, Math.min(LANE_MAX_Y, Math.round(rawY)));
+      const scale = retired
+        ? defaultScaleForProp(propId)
+        : Math.max(0.5, Math.min(6, finiteNumber(item.scale, 1)));
       propsList.push({
         id,
         propId,
         x: Math.max(0, Math.min(STAGE_WIDTH, Math.round(rawX))),
         y,
-        scale: Math.max(0.5, Math.min(6, finiteNumber(item.scale, 1))),
+        scale,
         depth: Math.max(-140, Math.min(40, finiteNumber(item.depth, -24))),
         solid,
         breakable: Boolean(item.breakable),
@@ -494,6 +522,19 @@ export const stageStore = {
     idCounter = maxId;
     ready = true;
     return true;
+  },
+
+  /// Drop every spawn of a deleted character from the stage's enemy waves,
+  /// keeping each wave's count in step with the enemies still picked.
+  removeCharacter(id) {
+    if (!stage || !Array.isArray(stage.waves)) return;
+    for (const wave of stage.waves) {
+      if (!wave || !Array.isArray(wave.enemies) || wave.enemies.length === 0) continue;
+      const kept = wave.enemies.filter((enemyId) => enemyId !== id);
+      if (kept.length === wave.enemies.length) continue;
+      wave.enemies = kept;
+      wave.count = Math.max(1, kept.length);
+    }
   },
 
   newId(prefix) {

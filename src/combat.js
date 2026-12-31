@@ -21,8 +21,9 @@ export const PHYSICS = {
   playerSpeed: 190,
   depthSpeed: 132,
   jumpVelocity: -450,
-  flySpeed: 365,
-  flyJump: -320
+  // The flying kick is a short hop: about 90 pixels forward and 20 high.
+  flySpeed: 240,
+  flyJump: -220
 };
 
 export const PLAYER = {
