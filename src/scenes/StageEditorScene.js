@@ -540,6 +540,9 @@ export class StageEditorScene extends Phaser.Scene {
     if (this.selection && this.selection.type === 'wave' && !this.selectedWave()) {
       this.selection = null;
     }
+    if (this.selection && this.selection.type === 'chicken' && !this.selectedChicken()) {
+      this.selection = null;
+    }
     if (!stage.layers.some((l) => l.id === this.selectedLayerId)) {
       this.selectedLayerId = stage.layers[0] ? stage.layers[0].id : null;
     }
@@ -559,6 +562,7 @@ export class StageEditorScene extends Phaser.Scene {
     const stage = stageStore.stage;
     stage.props = [];
     stage.waves = [];
+    stage.pickups = [];
     stage.layers = [];
     stage.weather = 'clear';
     stage.start = { x: 220, y: GROUND_Y };
@@ -1309,6 +1313,51 @@ export class StageEditorScene extends Phaser.Scene {
     );
     y += bh + 6;
 
+    // Roast chicken row: collectibles the player walks over to get health back.
+    const chickens = stage.pickups || [];
+    this.makeText(
+      cx,
+      y + 14,
+      `ROAST CHICKENS ${chickens.length}`,
+      { fontStyle: 'bold', fontSize: '10px', color: '#fde68a' },
+      this.panelContent
+    ).setOrigin(0, 0.5);
+    this.addButton(
+      cx + cw - startW,
+      y,
+      startW,
+      bh,
+      this.tool === 'place-chicken' ? 'TAP STAGE...' : '+ ADD CHICKEN',
+      () => this.togglePlaceChicken(),
+      9,
+      this.panelContent,
+      this.tool === 'place-chicken' ? { active: true, fill: 0x3b2606 } : null
+    );
+    y += bh + 6;
+
+    const chicken = this.selectedChicken();
+    if (chicken) {
+      this.makeText(
+        cx,
+        y + 7,
+        `CHICKEN  x ${Math.round(chicken.x)}  y ${Math.round(chicken.y)}`,
+        { fontStyle: 'bold', fontSize: '9px', color: '#fde68a' },
+        this.panelContent
+      ).setOrigin(0, 0.5);
+      this.addButton(
+        cx,
+        y + 16,
+        cw,
+        bh,
+        'DELETE CHICKEN',
+        () => this.deleteSelectedChicken(),
+        9,
+        this.panelContent,
+        { fill: 0x2b1418, stroke: 0xfb7185, text: '#fecdd3' }
+      );
+      y += bh + 22;
+    }
+
     const wave = this.selection && this.selection.type === 'wave'
       ? stage.waves.find((w) => w.id === this.selection.id)
       : null;
@@ -1599,6 +1648,51 @@ export class StageEditorScene extends Phaser.Scene {
     this.selection = null;
     haptic('tick');
     this.rebuildPanel();
+  }
+
+  /// Arm the roast chicken tool: the next tap on the street drops a chicken
+  /// there, ready to be dragged or deleted.
+  togglePlaceChicken() {
+    this.tool = this.tool === 'place-chicken' ? 'move' : 'place-chicken';
+    this.selection = null;
+    haptic('tick');
+    this.rebuildPanel();
+  }
+
+  selectedChicken() {
+    if (!this.selection || this.selection.type !== 'chicken') return null;
+    return (stageStore.stage.pickups || []).find((p) => p.id === this.selection.id) || null;
+  }
+
+  placeChicken(wx, wy) {
+    this.pushUndo();
+    const stage = stageStore.stage;
+    if (!Array.isArray(stage.pickups)) stage.pickups = [];
+    const chicken = {
+      id: stageStore.newId('pickup'),
+      kind: 'chicken',
+      x: clamp(Math.round(wx), 40, stage.width - 40),
+      y: clamp(Math.round(wy), LANE_MIN_Y, LANE_MAX_Y)
+    };
+    stage.pickups.push(chicken);
+    this.selection = { type: 'chicken', id: chicken.id };
+    this.tab = 'events';
+    this.tool = 'move';
+    haptic('impact');
+    this.rebuildPanel();
+    this.markDirty();
+  }
+
+  deleteSelectedChicken() {
+    const chicken = this.selectedChicken();
+    if (!chicken) return;
+    this.pushUndo();
+    const stage = stageStore.stage;
+    stage.pickups = (stage.pickups || []).filter((p) => p.id !== chicken.id);
+    this.selection = null;
+    haptic('tick');
+    this.rebuildPanel();
+    this.markDirty();
   }
 
   selectWave(id) {
@@ -1937,6 +2031,40 @@ export class StageEditorScene extends Phaser.Scene {
       );
     }
 
+    for (const c of stage.pickups || []) {
+      const p = this.worldToScreen(c.x, c.y);
+      const selected = sel && sel.type === 'chicken' && sel.id === c.id;
+      if (selected) {
+        ctx.strokeStyle = COL.gold;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y - 12, 14, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      // A little roast chicken on a plate, matching the pickup in play.
+      ctx.fillStyle = '#fef3c7';
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y - 7, 9, 3, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#d97706';
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y - 14, 7, 5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = '#f8fafc';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(p.x - 5, p.y - 18);
+      ctx.lineTo(p.x - 9, p.y - 22);
+      ctx.moveTo(p.x + 5, p.y - 18);
+      ctx.lineTo(p.x + 9, p.y - 22);
+      ctx.stroke();
+      this.drawMarkerLabel(ctx, 'FOOD', p.x + 13, p.y - 14, '#fcd34d');
+    }
+
     if (sel && sel.type === 'prop') {
       const item = stage.props.find((x) => x.id === sel.id);
       const prop = item && propStore.get(item.propId);
@@ -2035,6 +2163,12 @@ export class StageEditorScene extends Phaser.Scene {
       ctx.arc(mapX(w.x), mapY(w.y), bossWave ? 3 : 2.5, 0, Math.PI * 2);
       ctx.fill();
     }
+    for (const c of stage.pickups || []) {
+      ctx.fillStyle = '#fbbf24';
+      ctx.beginPath();
+      ctx.arc(mapX(c.x), mapY(c.y), 2, 0, Math.PI * 2);
+      ctx.fill();
+    }
     if (stage.start) {
       ctx.fillStyle = '#86efac';
       ctx.beginPath();
@@ -2098,6 +2232,16 @@ export class StageEditorScene extends Phaser.Scene {
       }
     }
     if (bestWave) return { type: 'wave', id: bestWave.id };
+    let bestChicken = null;
+    let bestChickenD = 16;
+    for (const c of stage.pickups || []) {
+      const d = markerDist(c.x, c.y);
+      if (d < bestChickenD) {
+        bestChickenD = d;
+        bestChicken = c;
+      }
+    }
+    if (bestChicken) return { type: 'chicken', id: bestChicken.id };
     if (stage.start && markerDist(stage.start.x, stage.start.y) < 18) {
       return { type: 'start', id: 'start' };
     }
@@ -2219,6 +2363,10 @@ export class StageEditorScene extends Phaser.Scene {
       this.placeStart(world.x, world.y);
       return;
     }
+    if (this.tool === 'place-chicken') {
+      this.placeChicken(world.x, world.y);
+      return;
+    }
 
     const hit = this.hitTestViewport(pointer);
     if (hit) {
@@ -2251,6 +2399,16 @@ export class StageEditorScene extends Phaser.Scene {
           offsetX: world.x - start.x,
           offsetY: world.y - start.y
         };
+      } else if (hit.type === 'chicken') {
+        const chicken = this.selectedChicken();
+        if (chicken) {
+          this.drag = {
+            pointerId: pointer.id,
+            type: 'item',
+            offsetX: world.x - chicken.x,
+            offsetY: world.y - chicken.y
+          };
+        }
       }
       return;
     }
@@ -2317,6 +2475,12 @@ export class StageEditorScene extends Phaser.Scene {
         stage.start.x = clamp(Math.round(world.x - this.drag.offsetX), 40, stage.width - 40);
         stage.start.y = clamp(Math.round(world.y - this.drag.offsetY), LANE_MIN_Y, LANE_MAX_Y);
         this.markDirty();
+      } else if (this.selection && this.selection.type === 'chicken') {
+        const chicken = this.selectedChicken();
+        if (!chicken) return;
+        chicken.x = clamp(Math.round(world.x - this.drag.offsetX), 40, stage.width - 40);
+        chicken.y = clamp(Math.round(world.y - this.drag.offsetY), LANE_MIN_Y, LANE_MAX_Y);
+        this.markDirty();
       }
       return;
     }
@@ -2340,7 +2504,9 @@ export class StageEditorScene extends Phaser.Scene {
       if (
         ended.type === 'item' &&
         this.selection &&
-        (this.selection.type === 'wave' || this.selection.type === 'start')
+        (this.selection.type === 'wave' ||
+          this.selection.type === 'start' ||
+          this.selection.type === 'chicken')
       ) {
         this.rebuildPanel();
       }

@@ -85,7 +85,8 @@ function createDefaultStage() {
     start: { x: 220, y: GROUND_Y },
     layers: [],
     props: [],
-    waves: []
+    waves: [],
+    pickups: []
   };
 }
 
@@ -323,6 +324,9 @@ function stageShape(stage, dropDemoExtras) {
       .map((w) =>
         [w.id, w.x, w.y, w.count, !!w.boss, Array.isArray(w.enemies) ? w.enemies.join(',') : ''].join(':')
       )
+      .join('|'),
+    pickups: (stage.pickups || [])
+      .map((p) => [p.id, p.kind, p.x, p.y].join(':'))
       .join('|')
   };
 }
@@ -336,7 +340,8 @@ function sameStageShape(saved, expected, dropDemoExtras) {
     a.start === b.start &&
     a.layers === b.layers &&
     a.props === b.props &&
-    a.waves === b.waves
+    a.waves === b.waves &&
+    a.pickups === b.pickups
   );
 }
 
@@ -376,6 +381,7 @@ function stageHasId(id) {
   if (stage.layers.some((l) => l.id === id)) return true;
   if (stage.props.some((p) => p.id === id)) return true;
   if (stage.waves.some((w) => w.id === id)) return true;
+  if ((stage.pickups || []).some((p) => p.id === id)) return true;
   return false;
 }
 
@@ -545,6 +551,26 @@ export const stageStore = {
     }
 
     const start = saved.start && typeof saved.start === 'object' ? saved.start : {};
+    const pickups = [];
+    for (const item of Array.isArray(saved.pickups) ? saved.pickups : []) {
+      if (!item || typeof item !== 'object') continue;
+      if (item.kind !== undefined && item.kind !== 'chicken') continue;
+      const rawX = finiteNumber(item.x, NaN);
+      const rawY = finiteNumber(item.y, NaN);
+      if (!Number.isFinite(rawX) || !Number.isFinite(rawY)) continue;
+      let id = typeof item.id === 'string' ? item.id.trim().slice(0, 60) : '';
+      if (!id || used.has(id)) id = makeRestoreId('pickup', used);
+      else used.add(id);
+      pickups.push({
+        id,
+        kind: 'chicken',
+        x: Math.max(40, Math.min(STAGE_WIDTH - 40, Math.round(rawX))),
+        y: Math.max(
+          LANE_MIN_Y,
+          Math.min(LANE_MAX_Y, Math.round(rawY))
+        )
+      });
+    }
     const nextStage = {
       width: STAGE_WIDTH,
       weather: WEATHER_ORDER.includes(saved.weather) ? saved.weather : 'clear',
@@ -557,7 +583,8 @@ export const stageStore = {
       },
       layers,
       props: propsList,
-      waves
+      waves,
+      pickups
     };
 
     let maxId = 0;

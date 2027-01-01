@@ -166,7 +166,8 @@ function cloneStage(stage) {
     start: { x: stage.start.x, y: stage.start.y },
     layers: (stage.layers || []).map((l) => ({ ...l })),
     props: (stage.props || []).map((p) => ({ ...p })),
-    waves: (stage.waves || []).map((w) => ({ ...w }))
+    waves: (stage.waves || []).map((w) => ({ ...w })),
+    pickups: (stage.pickups || []).map((p) => ({ ...p }))
   };
 }
 

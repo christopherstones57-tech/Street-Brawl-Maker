@@ -1177,6 +1177,7 @@ export class BrawlScene extends Phaser.Scene {
       }
     }
     this.pickups = [];
+    this.spawnStagePickups();
     for (const entry of this.breakables || []) {
       entry.broken = false;
       entry.health = entry.maxHealth;
@@ -1287,6 +1288,29 @@ export class BrawlScene extends Phaser.Scene {
       ease: 'Sine.easeInOut'
     });
     this.pickups.push({ kind, x, y, sprite });
+  }
+
+  /// Spawn the roast chickens the stage editor placed along the street: each
+  /// one bobs on the lane and heals the player who walks over it.
+  spawnStagePickups() {
+    const list = (this.stage && this.stage.pickups) || [];
+    if (list.length === 0) return;
+    ensurePickupTextures(this);
+    for (const item of list) {
+      if (!item || item.kind !== 'chicken') continue;
+      const x = Phaser.Math.Clamp(item.x, 70, STAGE_WIDTH - 70);
+      const y = Phaser.Math.Clamp(item.y, LANE_MIN_Y + 8, LANE_MAX_Y - 8);
+      const sprite = this.add.image(x, y - 18, 'pickup-chicken').setDepth(42);
+      this.tweens.add({
+        targets: sprite,
+        y: y - 26,
+        duration: 620,
+        yoyo: true,
+        repeat: -1,
+        ease: 'Sine.easeInOut'
+      });
+      this.pickups.push({ kind: 'chicken', x, y, sprite });
+    }
   }
 
   updatePickups() {
