@@ -144,8 +144,8 @@ export const DAWDLE = {
 };
 
 // Breakable stage props: the health a breakable prop starts with and the range
-// the stage editor allows. Breaking one sometimes drops a pickup: a medkit
-// that restores player health or a star that pays bonus score.
+// the stage editor allows. Breaking one sometimes drops a pickup: a medkit or
+// a roast chicken that restore player health, or a star that pays bonus score.
 export const BREAKABLE = {
   defaultHealth: 30,
   minHealth: 5,
@@ -153,6 +153,7 @@ export const BREAKABLE = {
   step: 5,
   dropChance: 0.45,
   medkitHeal: 30,
+  chickenHeal: 50,
   starScore: 300
 };
 

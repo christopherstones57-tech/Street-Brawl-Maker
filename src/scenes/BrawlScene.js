@@ -63,8 +63,8 @@ const LEARNED_PLAYER_ACTIONS = new Set([
 ]);
 const LEARNED_PLAYER_ATTACKS = new Set(['punch', 'kick', 'flyingKick', 'special']);
 
-/// Pickup textures for breakable props: a white medkit with a red cross and a
-/// gold star. Drawn once and reused for every run.
+/// Pickup textures for breakable props: a white medkit with a red cross, a
+/// roast chicken on a plate and a gold star. Drawn once and reused for every run.
 function ensurePickupTextures(scene) {
   if (!scene.textures.exists('pickup-medkit')) {
     const canvas = document.createElement('canvas');
@@ -80,6 +80,52 @@ function ensurePickupTextures(scene) {
     ctx.lineWidth = 2;
     ctx.strokeRect(3, 6, 20, 17);
     scene.textures.addCanvas('pickup-medkit', canvas);
+  }
+  if (!scene.textures.exists('pickup-chicken')) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 26;
+    canvas.height = 26;
+    const ctx = canvas.getContext('2d');
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 2;
+    // Plate under the bird.
+    ctx.fillStyle = '#e2e8f0';
+    ctx.beginPath();
+    ctx.ellipse(13, 21, 11, 3.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    // Drumstick bones poking out either side.
+    ctx.strokeStyle = '#f8fafc';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(8, 9);
+    ctx.lineTo(4, 5);
+    ctx.moveTo(18, 9);
+    ctx.lineTo(22, 5);
+    ctx.stroke();
+    ctx.fillStyle = '#f8fafc';
+    ctx.beginPath();
+    ctx.arc(4, 5, 2, 0, Math.PI * 2);
+    ctx.arc(22, 5, 2, 0, Math.PI * 2);
+    ctx.fill();
+    // Roast body and its crispy highlight.
+    ctx.fillStyle = '#c2741f';
+    ctx.beginPath();
+    ctx.ellipse(13, 14, 8, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = '#e8a948';
+    ctx.beginPath();
+    ctx.ellipse(11, 12, 4, 2.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#a85f17';
+    ctx.beginPath();
+    ctx.arc(8, 9, 3, 0, Math.PI * 2);
+    ctx.arc(18, 9, 3, 0, Math.PI * 2);
+    ctx.fill();
+    scene.textures.addCanvas('pickup-chicken', canvas);
   }
   if (!scene.textures.exists('pickup-star')) {
     const canvas = document.createElement('canvas');
@@ -1194,14 +1240,15 @@ export class BrawlScene extends Phaser.Scene {
     }
   }
 
-  /// Leave a pickup where the prop stood: a medkit or a star, bobbing on the
-  /// walkable lane so walking over it collects it.
+  /// Leave a pickup where the prop stood: a medkit, a roast chicken or a star,
+  /// bobbing on the walkable lane so walking over it collects it.
   dropPickup(entry) {
     ensurePickupTextures(this);
-    const kind = Math.random() < 0.5 ? 'medkit' : 'star';
+    const roll = Math.random();
+    const kind = roll < 0.4 ? 'medkit' : roll < 0.65 ? 'chicken' : 'star';
     const x = Phaser.Math.Clamp(entry.item.x, 70, STAGE_WIDTH - 70);
     const y = Phaser.Math.Clamp(entry.item.y, LANE_MIN_Y + 8, LANE_MAX_Y - 8);
-    const key = kind === 'medkit' ? 'pickup-medkit' : 'pickup-star';
+    const key = `pickup-${kind}`;
     const sprite = this.add.image(x, y - 18, key).setDepth(42);
     this.tweens.add({
       targets: sprite,
@@ -1232,12 +1279,10 @@ export class BrawlScene extends Phaser.Scene {
     }
     playSfx('click');
     haptic('tick');
-    if (pickup.kind === 'medkit') {
-      this.player.health = Math.min(
-        this.player.maxHealth,
-        this.player.health + BREAKABLE.medkitHeal
-      );
-      this.popupText(pickup.x, pickup.y - 40, `+${BREAKABLE.medkitHeal} HEALTH`, '#86efac');
+    if (pickup.kind === 'medkit' || pickup.kind === 'chicken') {
+      const heal = pickup.kind === 'chicken' ? BREAKABLE.chickenHeal : BREAKABLE.medkitHeal;
+      this.player.health = Math.min(this.player.maxHealth, this.player.health + heal);
+      this.popupText(pickup.x, pickup.y - 40, `+${heal} HEALTH`, '#86efac');
       this.emitHud();
     } else {
       this.addScore(BREAKABLE.starScore, pickup.x, pickup.y - 40, true);
