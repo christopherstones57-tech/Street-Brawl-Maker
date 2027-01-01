@@ -16,6 +16,8 @@ import {
   GRID_COLS,
   PALETTE_SIZE,
   FRAME_ROLES,
+  KO_CRIES,
+  normalizeKoCry,
   ATTACK_BY_SLOT,
   ATTACK_SLOTS,
   SHAPE_VIEW,
@@ -36,7 +38,7 @@ import { stageStore } from '../stage/stageStore.js';
 import { canvasToIndexed } from '../props/quantize.js';
 import { cellRect } from '../props/imageImport.js';
 import { saveProject } from '../project/projectStore.js';
-import { playSfx } from '../audio/sfx.js';
+import { playSfx, playKoCry } from '../audio/sfx.js';
 import { haptic } from '../haptics.js';
 
 const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
@@ -87,6 +89,7 @@ export class EditorScene extends Phaser.Scene {
     if (this.brush === undefined) this.brush = 1;
     if (this.shapeTarget === undefined) this.shapeTarget = 'hitbox';
     if (this.rosterOpen === undefined) this.rosterOpen = false;
+    if (this.cryPickerOpen === undefined) this.cryPickerOpen = false;
     if (this.rosterPage === undefined) this.rosterPage = 0;
     if (this.rosterConfirm === undefined) this.rosterConfirm = null;
     if (this.arrangeMode === undefined) this.arrangeMode = false;
@@ -364,6 +367,7 @@ export class EditorScene extends Phaser.Scene {
     else this.redrawShapeView();
 
     if (this.rosterOpen) this.buildRosterModal();
+    else if (this.cryPickerOpen) this.buildCryPickerModal();
     else if (this.sheetPending) this.buildSheetImportModal();
   }
 
@@ -611,6 +615,7 @@ export class EditorScene extends Phaser.Scene {
 
   openRoster() {
     this.rosterOpen = true;
+    this.cryPickerOpen = false;
     this.sheetPending = null;
     this.stopInteraction();
     haptic('tick');
@@ -619,6 +624,7 @@ export class EditorScene extends Phaser.Scene {
 
   closeRoster() {
     this.rosterOpen = false;
+    this.cryPickerOpen = false;
     this.rosterConfirm = null;
     this.stopInteraction();
     this.buildUI();
@@ -835,6 +841,114 @@ export class EditorScene extends Phaser.Scene {
     this.redrawPreview();
   }
 
+  // --------------------------------------------------------------- KO cries
+
+  openCryPicker() {
+    const char = characterStore.get(this.selectedCharId);
+    if (!char || char.role === 'player') return;
+    this.cryPickerOpen = true;
+    this.rosterOpen = false;
+    this.sheetPending = null;
+    this.stopInteraction();
+    haptic('tick');
+    this.buildUI();
+  }
+
+  closeCryPicker() {
+    this.cryPickerOpen = false;
+    this.stopInteraction();
+    this.buildUI();
+  }
+
+  /// Choose the cry this character plays when it is knocked out, and preview
+  /// it straight away at the current SFX volume.
+  setKoCry(id) {
+    const char = characterStore.get(this.selectedCharId);
+    const cry = normalizeKoCry(id);
+    if (!char || char.role === 'player') return;
+    playKoCry(cry);
+    haptic('tick');
+    if (normalizeKoCry(char.koCry) === cry) return;
+    char.koCry = cry;
+    this.buildUI();
+  }
+
+  buildCryPickerModal() {
+    const w = this.scale.width;
+    const h = this.scale.height;
+    const char = characterStore.get(this.selectedCharId);
+    if (!char) return;
+    const current = normalizeKoCry(char.koCry);
+    const panelW = Math.min(w - 30, 330);
+    const rowH = 34;
+    const panelH = 110 + KO_CRIES.length * (rowH + 6);
+    const px = Math.round((w - panelW) / 2);
+    const py = Math.round((h - panelH) / 2);
+
+    const modal = this.add.container(0, 0).setDepth(40);
+    this.modalRoot = modal;
+    const dim = this.add.rectangle(w / 2, h / 2, w, h, 0x050912, 0.82);
+    dim.setInteractive(
+      new Phaser.Geom.Rectangle(0, 0, w, h),
+      Phaser.Geom.Rectangle.Contains
+    );
+    dim.on('pointerdown', (pointer, lx, ly, event) => {
+      if (event && event.stopPropagation) event.stopPropagation();
+    });
+    modal.add(dim);
+    modal.add(
+      this.add
+        .rectangle(px + panelW / 2, py + panelH / 2, panelW, panelH, COL.panel, 1)
+        .setStrokeStyle(2, COL.gold, 1)
+    );
+    modal.add(
+      this.makeText(px + 14, py + 24, 'KO CRY', {
+        fontStyle: 'bold',
+        fontSize: '13px',
+        color: '#fde68a'
+      }).setOrigin(0, 0.5)
+    );
+    modal.add(
+      this.makeText(px + 14, py + 44, `${char.name.slice(0, 20)} - TAP ONE TO HEAR IT`, {
+        fontSize: '9px',
+        color: '#94a3b8'
+      }).setOrigin(0, 0.5)
+    );
+
+    let rowY = py + 62;
+    for (const cry of KO_CRIES) {
+      const selected = cry.id === current;
+      const btn = this.addModalButton(
+        modal,
+        px + 14,
+        rowY,
+        panelW - 28,
+        rowH,
+        cry.label,
+        () => this.setKoCry(cry.id),
+        10
+      );
+      if (selected) {
+        btn.rect.setFillStyle(0x3b2f0b, 1);
+        btn.rect.setStrokeStyle(2, COL.gold, 1);
+        btn.text.setColor('#fde68a');
+      }
+      rowY += rowH + 6;
+    }
+
+    const close = this.addModalButton(
+      modal,
+      px + 14,
+      py + panelH - 42,
+      panelW - 28,
+      30,
+      'CLOSE',
+      () => this.closeCryPicker(),
+      10
+    );
+    close.rect.setStrokeStyle(1, COL.borderLight, 1);
+  }
+
   // ------------------------------------------------------------------ tools
 
   buildTools() {
@@ -904,10 +1018,9 @@ export class EditorScene extends Phaser.Scene {
     const boxesBtn = this.addButton(x, y, boxesW, h, 'SHAPES', () => this.enterShapesMode(), 9);
     this.ui.boxesBtn = boxesBtn;
 
-    // Second row: roster actions, imports, frame arranging, adding and deleting.
+    // Second row: roster actions, imports, frame arranging, adding, deleting
+    // and — for enemies and bosses — the cry they give when knocked out.
     const gap = 3;
-    const bw = Math.floor((region.w - gap * 5) / 6);
-    const bFont = bw < 50 ? 7 : bw < 72 ? 8 : 9;
     const actions = [
       { label: '+ NEW\nENEMY', fn: () => this.createNewEnemy() },
       { label: 'IMPORT\nSPRITE', fn: () => this.openImportSpritePicker() },
@@ -916,6 +1029,14 @@ export class EditorScene extends Phaser.Scene {
       { label: 'ADD\nFRAME', fn: () => this.addSelectedFrame() },
       { label: 'DEL\nFRAME', fn: () => this.deleteSelectedFrame() }
     ];
+    const cryChar = characterStore.get(this.selectedCharId);
+    if (cryChar && cryChar.role !== 'player') {
+      const cryIndex = KO_CRIES.findIndex((entry) => entry.id === normalizeKoCry(cryChar.koCry));
+      const cry = KO_CRIES[cryIndex >= 0 ? cryIndex : 0];
+      actions.push({ label: `KO CRY\n${cry.label}`, fn: () => this.openCryPicker() });
+    }
+    const bw = Math.floor((region.w - gap * (actions.length - 1)) / actions.length);
+    const bFont = bw < 50 ? 7 : bw < 72 ? 8 : 9;
     let bx = region.x;
     for (const a of actions) {
       const btn = this.addButton(bx, row2Y, bw, h, a.label, a.fn, bFont);
@@ -1702,6 +1823,7 @@ export class EditorScene extends Phaser.Scene {
     ctx.drawImage(img, 0, 0, w, h);
     this.sheetPending = { canvas, width: w, height: h, cols: 4, rows: 4 };
     this.rosterOpen = false;
+    this.cryPickerOpen = false;
     this.stopInteraction();
     haptic('tick');
     this.buildUI();

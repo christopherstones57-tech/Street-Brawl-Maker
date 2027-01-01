@@ -10,7 +10,8 @@ import {
   SHEET_H,
   PALETTE_SIZE,
   FRAME_COUNT,
-  migrateLegacySheet
+  migrateLegacySheet,
+  normalizeKoCry
 } from '../characters/characterStore.js';
 import { isBuiltinCharacterId } from '../characters/roster.js';
 import { propStore, PROP_MAX_SIZE } from '../props/propStore.js';
@@ -188,7 +189,8 @@ export function serializeProject() {
       frameCount: char.frameCount,
       pixels: encodePixels(char.pixels),
       palette: serializePalette(char.palette),
-      shapes: cloneShapes(char.shapes)
+      shapes: cloneShapes(char.shapes),
+      koCry: normalizeKoCry(char.koCry)
     };
   });
   const props = propStore.ids().map((id) => {
@@ -263,6 +265,7 @@ function prepareCharacters(list, legacy, refreshCast) {
       id,
       name: typeof item.name === 'string' ? item.name : '',
       role: typeof item.role === 'string' ? item.role : undefined,
+      koCry: normalizeKoCry(item.koCry),
       frameCount: item.frameCount,
       pixels,
       palette: restorePalette(item.palette),
@@ -834,7 +837,8 @@ function decodeDlcCharacters(list) {
       frameCount: item.frameCount,
       pixels,
       palette: restorePalette(item.palette),
-      shapes: cloneShapes(item.shapes)
+      shapes: cloneShapes(item.shapes),
+      koCry: normalizeKoCry(item.koCry)
     });
   }
   return out;

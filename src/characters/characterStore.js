@@ -311,6 +311,31 @@ function sanitizePalette(src) {
   return palette;
 }
 
+const KO_CRY_OPTIONS = new Set(['default', 'gruff', 'high', 'raspy', 'silent']);
+
+/// The KO cry each character can be set to: the growth of a knock-out yell.
+/// `default` is the cry the game has always played, `silent` is no voice.
+export const KO_CRIES = [
+  { id: 'default', label: 'DEFAULT' },
+  { id: 'gruff', label: 'GRUFF' },
+  { id: 'high', label: 'HIGH' },
+  { id: 'raspy', label: 'RASPY' },
+  { id: 'silent', label: 'SILENT' }
+];
+
+export const DEFAULT_KO_CRY = 'default';
+
+/// The KO cry a fighter plays when it is knocked out, falling back to the
+/// default cry for any character that cannot be found.
+export function koCryForCharacter(charId) {
+  const char = characters.get(charId) || null;
+  return char ? normalizeKoCry(char.koCry) : DEFAULT_KO_CRY;
+}
+
+export function normalizeKoCry(value) {
+  return KO_CRY_OPTIONS.has(value) ? value : 'default';
+}
+
 function normalizeRole(id, role) {
   if (role === 'player' || role === 'enemy' || role === 'boss') return role;
   if (id === 'player') return 'player';
@@ -357,6 +382,7 @@ function makeCharacter(id, name, builtin, role) {
     name,
     role: normalizeRole(id, role),
     frameCount: clampFrameCount(builtin && builtin.frameCount),
+    koCry: normalizeKoCry(builtin && builtin.koCry),
     pixels,
     palette,
     shapes: {
@@ -381,8 +407,8 @@ function hashString(str) {
   return h >>> 0;
 }
 
-/// Fingerprint of a character's editable state (pixels, palette and shapes),
-/// used to tell whether a built-in still matches the sheet it ships with.
+/// Fingerprint of a character's editable state (pixels, palette, shapes and
+/// KO cry), used to tell whether a built-in still matches the sheet it ships with.
 export function characterFingerprint(char) {
   let h = 2166136261;
   const px = char.pixels;
@@ -397,6 +423,8 @@ export function characterFingerprint(char) {
   h ^= hashString(pal);
   h = Math.imul(h, 16777619);
   h ^= hashString(JSON.stringify(char.shapes));
+  h = Math.imul(h, 16777619);
+  h ^= hashString(normalizeKoCry(char.koCry));
   h = Math.imul(h, 16777619);
   h ^= clampFrameCount(char.frameCount);
   h = Math.imul(h, 16777619);
@@ -531,7 +559,8 @@ export const characterStore = {
           pixels: pixels.length >= SHEET_W * SHEET_H ? pixels : null,
           palette: entry.palette,
           shapes: entry.shapes,
-          frameCount: entry.frameCount
+          frameCount: entry.frameCount,
+          koCry: entry.koCry
         }, entry.role !== undefined ? entry.role : template && template.role)
       );
     }
@@ -584,7 +613,8 @@ export const characterStore = {
       pixels: data.pixels,
       palette: data.palette,
       frameCount: data.frameCount,
-      shapes: data.shapes
+      shapes: data.shapes,
+      koCry: data.koCry
     }, 'enemy');
     characters.set(id, char);
     return char;
@@ -632,6 +662,7 @@ export const characterStore = {
       name: `NEW ENEMY ${n}`,
       role: 'enemy',
       frameCount: source ? clampFrameCount(source.frameCount) : FRAME_COUNT,
+      koCry: normalizeKoCry(source && source.koCry),
       pixels,
       palette,
       shapes

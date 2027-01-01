@@ -102,6 +102,30 @@ const SOUNDS = {
     makeNoise(ctx, t, 'lowpass', 1600, 180, 0.7, 0.38, 0.25, 0.004);
     makeTone(ctx, t, 'square', 70, 42, 0.3, 0.1, 0.005);
   },
+  death(ctx, t) {
+    // A rough, descending, voice-like cry built from a filtered sawtooth.
+    makeTone(ctx, t, 'sawtooth', 520, 150, 0.48, 0.19, 0.025);
+    makeTone(ctx, t + 0.04, 'triangle', 410, 85, 0.52, 0.16, 0.035);
+    makeNoise(ctx, t + 0.06, 'bandpass', 1050, 320, 1.1, 0.38, 0.055, 0.02);
+  },
+  cryGruff(ctx, t) {
+    // A low, heavy bellow that breaks up into a growl.
+    makeTone(ctx, t, 'sawtooth', 260, 78, 0.6, 0.22, 0.02);
+    makeTone(ctx, t + 0.05, 'square', 150, 58, 0.55, 0.13, 0.04);
+    makeNoise(ctx, t + 0.03, 'lowpass', 720, 190, 1.6, 0.5, 0.16, 0.02);
+  },
+  cryHigh(ctx, t) {
+    // A thin, panicky shriek sliding down at the end.
+    makeTone(ctx, t, 'triangle', 1180, 520, 0.34, 0.14, 0.01);
+    makeTone(ctx, t + 0.08, 'sine', 1560, 700, 0.3, 0.1, 0.02);
+    makeNoise(ctx, t + 0.04, 'highpass', 2600, 1400, 1.1, 0.32, 0.09, 0.015);
+  },
+  cryRaspy(ctx, t) {
+    // A torn, buzzing yell: a slow saw plus a bare noise band.
+    makeTone(ctx, t, 'sawtooth', 700, 210, 0.42, 0.16, 0.03);
+    makeTone(ctx, t + 0.06, 'sawtooth', 430, 128, 0.4, 0.11, 0.05);
+    makeNoise(ctx, t, 'bandpass', 1700, 640, 3.2, 0.46, 0.2, 0.025);
+  },
   special(ctx, t) {
     makeTone(ctx, t, 'sawtooth', 180, 900, 0.3, 0.09, 0.02);
     makeNoise(ctx, t + 0.14, 'lowpass', 1800, 150, 0.9, 0.34, 0.3, 0.004);
@@ -135,6 +159,19 @@ export function playSfx(name) {
   } catch {
     return false;
   }
+}
+
+export function playKoCry(style = 'default') {
+  if (style === 'silent') return true;
+  const sound =
+    style === 'gruff'
+      ? 'cryGruff'
+      : style === 'high'
+        ? 'cryHigh'
+        : style === 'raspy'
+          ? 'cryRaspy'
+          : 'death';
+  return playSfx(sound);
 }
 
 export function getSfxVolume() {

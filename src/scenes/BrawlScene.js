@@ -35,7 +35,7 @@ import { stageStore, obstacleFootprint } from '../stage/stageStore.js';
 import { getLayerImage, getLayerGif, gifFrameIndex } from '../stage/layerImages.js';
 import { readGamepad } from '../gamepad.js';
 import { startMusic, setMusicPaused } from '../audio/music.js';
-import { playSfx } from '../audio/sfx.js';
+import { playSfx, playKoCry } from '../audio/sfx.js';
 import { submitScore, getHighScore, getDifficulty } from '../project/projectStore.js';
 import {
   rememberPlayerAction,
@@ -1344,7 +1344,7 @@ export class BrawlScene extends Phaser.Scene {
         const bonus = this.comboBonus(combo);
         const mul = (other.profile && other.profile.scoreMul) || 1;
         const es = other.depthScale || 1;
-        playSfx(result.ko ? 'ko' : 'hit');
+        if (!result.ko) playSfx('hit');
         this.spawnHit(other.x, other.y - 62 * es, true);
         haptic('impact');
         this.addScore(
@@ -1353,7 +1353,7 @@ export class BrawlScene extends Phaser.Scene {
           other.y - 112 * es,
           true
         );
-        if (result.ko) this.onEnemyKO(other, true);
+        if (result.ko) this.onEnemyKO(other);
       }
       if (enemy.state === 'thrown' && enemy.stateTime >= THROW.flightMs) {
         this.finishThrow(enemy, time);
@@ -1380,7 +1380,7 @@ export class BrawlScene extends Phaser.Scene {
     const bonus = this.comboBonus(combo);
     const mul = (enemy.profile && enemy.profile.scoreMul) || 1;
     const es = enemy.depthScale || 1;
-    playSfx(result.ko ? 'ko' : 'hit');
+    if (!result.ko) playSfx('hit');
     this.spawnHit(enemy.x, enemy.y - 56 * es, true);
     haptic('impact');
     this.addScore(
@@ -1389,7 +1389,7 @@ export class BrawlScene extends Phaser.Scene {
       enemy.y - 112 * es,
       true
     );
-    if (result.ko) this.onEnemyKO(enemy, true);
+    if (result.ko) this.onEnemyKO(enemy);
   }
 
   resolveAttacks(time) {
@@ -1422,12 +1422,9 @@ export class BrawlScene extends Phaser.Scene {
         const heavy =
           this.player.state === 'special' ||
           playerAttack.def === ATTACKS.flyingKick;
-        // A normal punch only staggers: knocked-out enemies drop where they
-        // stand unless a kicking or heavier blow sends them flying.
-        const launch = playerAttack.def.knockback > 0;
         const es = enemy.depthScale || 1;
 
-        playSfx(result.ko ? 'ko' : 'hit');
+        if (!result.ko) playSfx('hit');
         this.spawnHit(
           enemy.x - this.player.facing * 8 * es,
           enemy.y - 62 * es,
@@ -1445,7 +1442,7 @@ export class BrawlScene extends Phaser.Scene {
           enemy.y - 112 * es,
           result.ko || enemy.isBoss
         );
-        if (result.ko) this.onEnemyKO(enemy, heavy, launch);
+        if (result.ko) this.onEnemyKO(enemy);
         if (this.player.state === 'dead') break;
       }
 
@@ -1733,33 +1730,20 @@ export class BrawlScene extends Phaser.Scene {
     });
   }
 
-  onEnemyKO(enemy, heavy, launch = true) {
+  onEnemyKO(enemy) {
     this.killed += 1;
+    playKoCry((enemy && enemy.koCry) || 'default');
     haptic('impact');
     if (enemy.shadow) enemy.shadow.setVisible(false);
 
-    const dir = enemy.x >= this.player.x ? 1 : -1;
-    if (launch) {
-      this.tweens.add({
-        targets: enemy,
-        x: enemy.x + dir * (heavy ? 96 : 58),
-        y: enemy.y - (heavy ? 55 : 26),
-        angle: dir * 82,
-        alpha: 0.12,
-        duration: 640,
-        ease: 'Cubic.easeOut',
-        onComplete: () => this.removeEnemy(enemy)
-      });
-    } else {
-      // Knocked out by a normal punch: they die right where they stand.
-      this.tweens.add({
-        targets: enemy,
-        alpha: 0,
-        duration: 420,
-        ease: 'Quad.easeOut',
-        onComplete: () => this.removeEnemy(enemy)
-      });
-    }
+    // KOs stay at the exact impact position; only fade the body out.
+    this.tweens.add({
+      targets: enemy,
+      alpha: 0,
+      duration: 420,
+      ease: 'Quad.easeOut',
+      onComplete: () => this.removeEnemy(enemy)
+    });
 
     if (enemy.waveBoss) this.onBossDefeated(enemy);
 

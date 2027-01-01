@@ -16,7 +16,7 @@ import {
   LANE_MAX_Y,
   attackBox
 } from '../combat.js';
-import { framesForCharacter } from '../characters/characterStore.js';
+import { framesForCharacter, koCryForCharacter } from '../characters/characterStore.js';
 import { enemyProfile } from '../characters/roster.js';
 import { playSfx } from '../audio/sfx.js';
 import {
@@ -68,6 +68,7 @@ export class Enemy extends Fighter {
 
     this.profile = profile;
     this.isBoss = Boolean(profile.boss);
+    this.koCry = koCryForCharacter(charId);
     this.maxHealth = Math.max(1, Math.round(profile.maxHealth * diff.healthMul));
     this.health = this.maxHealth;
     this.hurtTime = 260;
