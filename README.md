@@ -1,6 +1,6 @@
 # Street Brawl Maker
 
-Version 0.27.0
+Version 0.28.0
 
 A 2D side-scrolling beat 'em up with built-in character, prop and stage editors plus dynamic weather. Play as Rex against nineteen enemy types and three bosses, draw and recolour the detailed sixteen-frame fighters, edit the roadside buildings and street furniture, import PNG sprites or whole sprite sheets, create your own enemies, or build your own scrolling stage with parallax layers, placed props, solid obstacles, enemy waves and weather, then playtest it straight away.
 
@@ -9,7 +9,7 @@ Everything runs client-side with no build step: plain HTML, CSS, ES modules and 
 ## Features
 
 - **Playable street brawl** — a Final Fight-style street stage with a built-in fighter (Rex), nineteen enemy types (from the street punk to the Viper) and three bosses (Black Dragon, Iron Jaw and Crusher King). Move left and right and up and down across the street lane, jump, punch, kick, flying kick and fire three limited special moves; clear the stage's waves to win or get knocked out and retry. Enemies unlock as the stage goes on, and the last enemy of the final wave is one of the bosses.
-- **Better looking characters** — Rex, the nineteen street enemies and the three bosses use the detailed sixteen-frame sprite sheets in `characters/` (white backdrop removed, frames scaled into the editable 64x128 cells and quantised into each character's 256-colour indexed sheet), with smoothly painted canvas fighters kept as the fallback for any sheet that cannot load, quantised into the same indexed sheet format, so every fighter stays fully editable.
+- **Better looking characters** — Rex, the nineteen street enemies and the three bosses use the detailed sixteen-frame sprite sheets in `characters/` (saved as 256-colour indexed strips with the backdrop already transparent, frames scaled into the editable 64x128 cells and quantised into each character's 256-colour indexed sheet), with smoothly painted canvas fighters kept as the fallback for any sheet that cannot load, quantised into the same indexed sheet format, so every fighter stays fully editable.
 - **High-resolution houses and props** — a new project starts from a bare road: no sky, clouds, houses, props or enemy waves until you build your own street in the stage editor. The only houses in the game are the high-quality PNG pictures in `houses/` (listed in `houses/manifest.json`), and the only street props are the high-quality PNG pictures in `props/` and `my props/` (listed in their `manifest.json` files — ladders, a red phone box, a street bench and autumn maple, cherry blossom and evergreen pine trees): they are loaded at their full original resolution and colours, never resized to pixel art or reduced to a palette, and placed from the prop library with smooth scaling. All built-in blocky background artwork has been removed from the app: there are no built-in cloud or skyline layers, and background layers show only imported pictures (or the smooth sky gradient).
 - **Hitboxes and hurtboxes** — attacks connect through editable hitbox and hurtbox rectangles; hits reduce health, cause knockback and can KO. The HUD shows health, special stocks, score and enemies remaining.
 - **Combo counter** — consecutive hits raise a COMBO counter on the HUD that pops with every hit and fades out after a short pause without a hit; chains of three or more hits add a small extra score bonus per hit (up to +30). A long chain also strengthens each blow, but only up to twice the strength of a single hit.
@@ -32,7 +32,7 @@ Everything runs client-side with no build step: plain HTML, CSS, ES modules and 
 - **Pixel canvas** — paint, erase, fill and pick colours with 1px, 2px or 4px brushes. The canvas automatically zooms to fit portrait phones, tablets and desktop windows.
 - **256-entry palettes** — every character and prop has its own 256-slot indexed palette (slot 0 is transparent, the remaining 255 slots hold colours). Select any palette slot, then use the RGB sliders to swap its colour: every pixel using that index recolours immediately, and the result carries into play mode. New colours can be added up to the 256-entry limit.
 - **Preview loop with onion skinning** — the preview panel loops the character's frames and can show a translucent ghost of the previous frame (Onion On/Off) to line up animation poses.
-- **Draggable attack shapes** — the Punch, Kick, Fly Kick and Special frames have editable hitbox and hurtbox rectangles. Switch to Shapes mode, choose Hitbox or Hurtbox, drag a box to move it and drag its corner handle to resize it. Play mode reads the current shapes on every hit.
+- **Draggable attack shapes** — every attack frame (Punch A/B, Kick A/B, Fly A/B, Special A/B) has its own hitbox and hurtbox, so the two frames of an animated move can be shaped separately. Tap **SHAPES** in the character editor's tool row — it is always there, and on a non-attack frame it jumps to the first attack frame — then pick the attack frame (**PUNCH A/B**, **KICK A/B**, **FLY A/B**, **SPECIAL A/B**) and choose **HITBOX** or **HURTBOX**. Drag a box to move it and drag its corner handle to resize it; **< PIXELS** returns to drawing. In play, hitboxes and hurtboxes read the boxes of the frame on screen; saves and DLC packs that stored one box pair per move have it copied to both frames on load.
 - **Create new enemies** — tap **+ NEW ENEMY** in the character editor to add a new enemy character (a copy of the selected sheet) to the roster, ready to repaint, recolour or import over, and ready to appear in the brawl.
 - **Delete characters and restore characters** — every character card in the CHARACTERS roster except the player has a red X that deletes that character from the whole game (it leaves the cast, the brawl roster and any stage waves that spawn it), with a confirm step. **RESTORE CHARACTERS** puts the cast back to the default built-in characters only: every built-in is reset to the sheet, palette, attack boxes and frame count it ships with, and every character made or imported in the editor is removed.
 - **Import sprites and sprite sheets** — **IMPORT SPRITE** puts a single PNG into the selected frame, fitted and bottom-aligned (reusing or adding palette colours). **IMPORT SHEET** opens a grid preview with column and row steppers and imports all cells at once into the character's sixteen frames; the dialog also lists the animation order the cells fill (F0 Idle A, F1 Idle B, F2 Walk A … F15 Hurt) so a sheet can be laid out to match.
@@ -80,7 +80,8 @@ src/art/characterArt.js        Vector-drawn painted fallbacks for the cast and t
 src/art/spriteSheets.js        Loads the PNG sprite sheets in characters/ as the default fighter sheets
 src/art/demoArt.js             Old-save prop sizes used to recognise and upgrade older saves
 src/art/demoArtData.js         Gzip-packed old-save prop data (background chunks are no longer decoded)
-characters/                    Sixteen-frame horizontal sprite sheets used for Rex, the nineteen enemies and the three bosses
+characters/                    Sixteen-frame horizontal sprite sheets used for Rex, the nineteen enemies and the three bosses (256-colour indexed strips)
+dlc characters/                Sixteen-frame strips of the extra DLC characters offered on Game Jolt (same indexed format)
 houses/                        High-resolution house PNGs (listed in manifest.json), used as-is in the game
 props/                         High-resolution prop PNGs (listed in manifest.json), used as-is in the game
 my props/                      High-resolution prop PNGs added by the user (listed in manifest.json), used as-is in the game
@@ -99,13 +100,13 @@ scripts/check-syntax.mjs       Module syntax check used by CI
 scripts/sync-version.mjs       Copies the game.json version into the desktop wrapper
 desktop/                       Tauri Windows wrapper (src-tauri: Rust shell and config)
 .github/workflows/             CI: Windows exe, HTML5 zip, dist branch and GitHub release
-vendor/                        Phaser 4 runtime and icon symbols (with licenses)
+vendor/                        Phaser 4 runtime and the Lucide icon symbols the game uses (with licenses)
 assets/icon.png                App icon
 ```
 
 ## Builds
 
 - **Browser / HTML5:** zip `index.html`, `game.json`, `src/`, `styles/`, `vendor/`, `assets/`, `characters/`, `houses/`, `props/` and `my props/` (with `index.html` at the root) and upload as an HTML5 build.
-- **Windows `.exe`:** a small Tauri (WebView2) wrapper in `desktop/`. GitHub Actions syncs the wrapper's version from `game.json` (`scripts/sync-version.mjs`), builds a standalone `Street-Brawl-Maker-Windows.exe` (checked to carry the same version as `game.json`) and publishes it alongside `Street-Brawl-Maker-HTML5.zip` on the `dist` branch and to the GitHub release for version `0.27.0`.
+- **Windows `.exe`:** a small Tauri (WebView2) wrapper in `desktop/`. GitHub Actions syncs the wrapper's version from `game.json` (`scripts/sync-version.mjs`), builds a standalone `Street-Brawl-Maker-Windows.exe` (checked to carry the same version as `game.json`) and publishes it alongside `Street-Brawl-Maker-HTML5.zip` on the `dist` branch and to the GitHub release for version `0.28.0`.
 
 To build the Windows exe locally, copy `index.html`, `game.json`, `src/`, `styles/`, `vendor/`, `assets/`, `characters/`, `houses/`, `props/` and `my props/` into `desktop/app/`, run `npx tauri icon ../assets/icon.png` from `desktop/`, then `npm install` and `npm run build`; the exe lands in `desktop/src-tauri/target/release/`.

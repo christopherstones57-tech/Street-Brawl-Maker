@@ -1,5 +1,6 @@
 // The game's icons, from the bundled symbol library (vendor/symbols.js, the
-// full Lucide set): every Lucide name just works — no lookup, no drawing.
+// Lucide symbols the game uses): every bundled Lucide name just works — no
+// lookup, no drawing. Add a name to the library before registering it.
 //
 // In a scene's preload():   registerIcons(this, ['play', 'pause', 'rotate-ccw']);
 // then draw the texture:    this.add.image(x, y, 'icon-play');

@@ -17,6 +17,7 @@ import {
   PALETTE_SIZE,
   FRAME_ROLES,
   ATTACK_BY_SLOT,
+  ATTACK_SLOTS,
   SHAPE_VIEW,
   MIN_SHAPE,
   framePixelIndex,
@@ -851,13 +852,26 @@ export class EditorScene extends Phaser.Scene {
       const hurtBtn = this.addButton(x, y, 74, h, 'HURTBOX', () => this.setShapeTarget('hurtbox'), 10);
       this.ui.modeButtons = { hitbox: hitBtn, hurtbox: hurtBtn };
       this.refreshShapeTargetButtons();
+      // Second row picks which attack frame's boxes are being edited: every
+      // frame of Punch, Kick, Fly Kick and Special has its own boxes.
+      const gapM = 3;
+      const mw = Math.floor(
+        (region.w - gapM * (ATTACK_SLOTS.length - 1)) / ATTACK_SLOTS.length
+      );
+      let mx = region.x;
+      for (const slot of ATTACK_SLOTS) {
+        const role = FRAME_ROLES[slot];
+        const label = role ? role.label.replace(' ', '\n') : `F${slot}`;
+        const btn = this.addButton(mx, row2Y, mw, h, label, () => this.selectAttackSlot(slot), 8);
+        this.styleButton(btn, this.selectedFrame === slot);
+        mx += mw + gapM;
+      }
       return;
     }
 
-    const showBoxes = Boolean(ATTACK_BY_SLOT[this.selectedFrame]);
     const brushW = 24;
     const boxesW = 58;
-    const fixed = 9 + 8 + 6 + brushW * 3 + (showBoxes ? 6 + boxesW : 0);
+    const fixed = 9 + 8 + 6 + brushW * 3 + 6 + boxesW;
     const toolW = Phaser.Math.Clamp(Math.floor((region.w - fixed) / 4), 26, 58);
     const toolFont = toolW < 36 ? 8 : 10;
     let x = region.x;
@@ -884,11 +898,11 @@ export class EditorScene extends Phaser.Scene {
       x += brushW + 3;
     }
 
-    if (showBoxes) {
-      x += 3;
-      const boxesBtn = this.addButton(x, y, boxesW, h, 'SHAPES', () => this.setMode('shapes'), 9);
-      this.ui.boxesBtn = boxesBtn;
-    }
+    // Shapes are stored per attack frame, so the button stays on the row for
+    // every frame and jumps to an attack frame when the current one is not.
+    x += 3;
+    const boxesBtn = this.addButton(x, y, boxesW, h, 'SHAPES', () => this.enterShapesMode(), 9);
+    this.ui.boxesBtn = boxesBtn;
 
     // Second row: roster actions, imports, frame arranging, adding and deleting.
     const gap = 3;
@@ -968,6 +982,38 @@ export class EditorScene extends Phaser.Scene {
     this.stopInteraction();
     haptic('tick');
     this.buildUI();
+  }
+
+  /// Enter Shapes mode from any frame. Boxes are stored per attack frame, so
+  /// a non-attack frame jumps to the character's first attack frame (F7).
+  enterShapesMode() {
+    if (ATTACK_BY_SLOT[this.selectedFrame]) {
+      this.setMode('shapes');
+      return;
+    }
+    const char = characterStore.get(this.selectedCharId);
+    if (!char) return;
+    const slot = ATTACK_SLOTS.find((s) => s < char.frameCount);
+    if (slot === undefined) {
+      this.showToast('NO ATTACK FRAMES - RAISE THE FRAME COUNT TO 8+');
+      return;
+    }
+    this.selectedFrame = slot;
+    this.setMode('shapes');
+    const role = FRAME_ROLES[slot];
+    this.showToast(`SHAPES: F${slot} ${role ? role.label : 'ATTACK'}`);
+  }
+
+  /// Pick which attack frame's boxes to edit while in Shapes mode.
+  selectAttackSlot(slot) {
+    const char = characterStore.get(this.selectedCharId);
+    if (!char) return;
+    if (slot >= char.frameCount) {
+      this.showToast('RAISE THE FRAME COUNT TO EDIT THAT MOVE');
+      return;
+    }
+    if (this.selectedFrame === slot) return;
+    this.selectFrame(slot);
   }
 
   selectFrame(slot) {
@@ -2076,7 +2122,8 @@ export class EditorScene extends Phaser.Scene {
     const drawH = stage.drawH;
     const stripH = stage.stripH;
     const char = characterStore.get(this.selectedCharId);
-    const shapes = char.shapes.attacks[attackKey];
+    const shapes = char.shapes.frames[this.selectedFrame];
+    if (!shapes) return;
 
     const toScreenX = (lx) => (lx - SHAPE_VIEW.minX) * stage.sx;
     const toScreenY = (ly) => (ly - SHAPE_VIEW.minY) * stage.sy;
@@ -2170,7 +2217,9 @@ export class EditorScene extends Phaser.Scene {
     ctx.font = 'bold 10px system-ui, sans-serif';
     ctx.textBaseline = 'bottom';
     ctx.textAlign = 'left';
-    const label = `${selectedTarget === 'hitbox' ? 'HITBOX' : 'HURTBOX'} x${selRect.x} y${selRect.y} w${selRect.w} h${selRect.h}`;
+    const role = FRAME_ROLES[this.selectedFrame];
+    const frameName = role ? role.label : `F${this.selectedFrame}`;
+    const label = `${frameName} ${selectedTarget === 'hitbox' ? 'HITBOX' : 'HURTBOX'} x${selRect.x} y${selRect.y} w${selRect.w} h${selRect.h}`;
     const hint = 'Drag to move - drag corner handle to resize';
     ctx.fillStyle = 'rgba(8,12,22,0.9)';
     ctx.fillRect(0, drawH, W, stripH);
@@ -2728,7 +2777,9 @@ export class EditorScene extends Phaser.Scene {
     const attackKey = ATTACK_BY_SLOT[this.selectedFrame];
     if (!attackKey) return null;
     const char = characterStore.get(this.selectedCharId);
-    return { attackKey, shapes: char.shapes.attacks[attackKey] };
+    const shapes = char.shapes.frames[this.selectedFrame];
+    if (!shapes) return null;
+    return { attackKey, shapes };
   }
 
   onShapePointerDown(pointer) {

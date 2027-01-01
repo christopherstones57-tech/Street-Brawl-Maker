@@ -2,7 +2,7 @@
 // geometry and hurtboxes now live with each character in the character store,
 // so shapes dragged in the animation editor take effect in the brawl.
 
-import { characterStore } from './characters/characterStore.js';
+import { characterStore, ATTACK_BY_SLOT, SLOT_BY_ATTACK } from './characters/characterStore.js';
 
 export const STAGE_WIDTH = 9600;
 
@@ -303,21 +303,45 @@ function attackKeyForFighter(fighter) {
   return null;
 }
 
-/// The editable hitbox for one of this fighter's attacks, in world space.
-export function attackBox(attacker, attackKey) {
-  const char = characterStore.get(attacker.kind);
-  const shapes = char.shapes.attacks[attackKey];
-  return placeBox(attacker, shapes.hitbox);
+/// The attack frame slot (7..14) this fighter is showing right now, read from
+/// its frame texture, or -1 when it is on a non-attack frame.
+function currentFrameSlot(fighter) {
+  const key = fighter && fighter.texture ? fighter.texture.key : '';
+  const prefix = `${fighter && fighter.kind ? fighter.kind : ''}-frame-`;
+  if (typeof key !== 'string' || !key.startsWith(prefix)) return -1;
+  const slot = Number(key.slice(prefix.length));
+  return Number.isInteger(slot) ? slot : -1;
 }
 
-/// The fighter's current hurtbox. Attack states use their own editable hurtbox
-/// while movement, jumps and hurt states use the default body hurtbox.
+/// The editable shape pair of the attack frame on screen (Punch A/B, Kick
+/// A/B ...), falling back to the move's first frame.
+function attackFrameShape(char, fighter, attackKey) {
+  const frames = char.shapes.frames;
+  if (!frames) return null;
+  const slot = currentFrameSlot(fighter);
+  if (ATTACK_BY_SLOT[slot] === attackKey && frames[slot]) return frames[slot];
+  return frames[SLOT_BY_ATTACK[attackKey]] || frames[SLOT_BY_ATTACK.punch] || null;
+}
+
+/// The editable hitbox for the attack frame this fighter is showing, in world
+/// space.
+export function attackBox(attacker, attackKey) {
+  const char = characterStore.get(attacker.kind);
+  const shape = attackFrameShape(char, attacker, attackKey);
+  if (!shape) return placeBox(attacker, char.shapes.baseHurtbox);
+  return placeBox(attacker, shape.hitbox);
+}
+
+/// The fighter's current hurtbox. Attack states use the hurtbox of the attack
+/// frame on screen while movement, jumps and hurt states use the default body
+/// hurtbox.
 export function hurtBox(fighter) {
   const char = characterStore.get(fighter.kind);
   const attackKey = attackKeyForFighter(fighter);
   let rect = char.shapes.baseHurtbox;
-  if (attackKey && char.shapes.attacks[attackKey]) {
-    rect = char.shapes.attacks[attackKey].hurtbox;
+  if (attackKey) {
+    const shape = attackFrameShape(char, fighter, attackKey);
+    if (shape) rect = shape.hurtbox;
   }
   return placeBox(fighter, rect);
 }

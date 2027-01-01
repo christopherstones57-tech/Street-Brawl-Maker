@@ -45,6 +45,9 @@ export const ATTACK_BY_SLOT = {
   14: 'special'
 };
 export const SLOT_BY_ATTACK = { punch: 7, kick: 9, flyingKick: 11, special: 13 };
+// The two animation frames of every attack move (Punch A/B, Kick A/B, Fly
+// A/B, Special A/B). Each frame carries its own hitbox and hurtbox.
+export const ATTACK_SLOTS = [7, 8, 9, 10, 11, 12, 13, 14];
 
 // How the ten frames of the old sheet (before the 16-frame update) map onto
 // the new sixteen-frame layout, for upgrading saves and custom characters.
@@ -315,6 +318,25 @@ function normalizeRole(id, role) {
   return 'enemy';
 }
 
+/// Per-frame attack boxes for slots 7..14 (Punch A/B, Kick A/B, Fly A/B,
+/// Special A/B). Older saves store one box pair per attack move instead of
+/// per frame: both frames of that move inherit the saved pair.
+function buildAttackFrames(srcShapes, baseHurtbox) {
+  const frames = {};
+  for (const slot of ATTACK_SLOTS) {
+    const key = ATTACK_BY_SLOT[slot];
+    const legacy = srcShapes && srcShapes.attacks ? srcShapes.attacks[key] : null;
+    const saved = srcShapes && srcShapes.frames ? srcShapes.frames[slot] : null;
+    const hitFallback = sanitizeRect(legacy && legacy.hitbox, DEFAULT_HITBOXES[key]);
+    const hurtFallback = sanitizeRect(legacy && legacy.hurtbox, baseHurtbox);
+    frames[slot] = {
+      hitbox: sanitizeRect(saved && saved.hitbox, hitFallback),
+      hurtbox: sanitizeRect(saved && saved.hurtbox, hurtFallback)
+    };
+  }
+  return frames;
+}
+
 function makeCharacter(id, name, builtin, role) {
   const pixels = new Uint8Array(SHEET_W * SHEET_H);
   if (builtin && builtin.pixels) {
@@ -328,14 +350,7 @@ function makeCharacter(id, name, builtin, role) {
     srcShapes && srcShapes.baseHurtbox,
     DEFAULT_HURTBOX
   );
-  const attacks = {};
-  for (const key of ATTACK_KEYS) {
-    const src = srcShapes && srcShapes.attacks ? srcShapes.attacks[key] : null;
-    attacks[key] = {
-      hitbox: sanitizeRect(src && src.hitbox, DEFAULT_HITBOXES[key]),
-      hurtbox: sanitizeRect(src && src.hurtbox, baseHurtbox)
-    };
-  }
+  const frames = buildAttackFrames(srcShapes, baseHurtbox);
 
   return {
     id,
@@ -346,7 +361,7 @@ function makeCharacter(id, name, builtin, role) {
     palette,
     shapes: {
       baseHurtbox,
-      attacks
+      frames
     }
   };
 }
@@ -592,10 +607,11 @@ export const characterStore = {
     const palette = new Array(PALETTE_SIZE).fill(null);
     const shapes = {
       baseHurtbox: cloneRect(DEFAULT_HURTBOX),
-      attacks: {}
+      frames: {}
     };
-    for (const key of ATTACK_KEYS) {
-      shapes.attacks[key] = {
+    for (const slot of ATTACK_SLOTS) {
+      const key = ATTACK_BY_SLOT[slot];
+      shapes.frames[slot] = {
         hitbox: cloneRect(DEFAULT_HITBOXES[key]),
         hurtbox: cloneRect(DEFAULT_HURTBOX)
       };
@@ -604,10 +620,10 @@ export const characterStore = {
       pixels.set(source.pixels);
       for (let i = 1; i < PALETTE_SIZE; i++) palette[i] = source.palette[i];
       shapes.baseHurtbox = cloneRect(source.shapes.baseHurtbox);
-      for (const key of ATTACK_KEYS) {
-        shapes.attacks[key] = {
-          hitbox: cloneRect(source.shapes.attacks[key].hitbox),
-          hurtbox: cloneRect(source.shapes.attacks[key].hurtbox)
+      for (const slot of ATTACK_SLOTS) {
+        shapes.frames[slot] = {
+          hitbox: cloneRect(source.shapes.frames[slot].hitbox),
+          hurtbox: cloneRect(source.shapes.frames[slot].hurtbox)
         };
       }
     }

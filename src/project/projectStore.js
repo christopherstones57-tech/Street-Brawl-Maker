@@ -32,7 +32,7 @@ export const SLOTS_STORAGE_KEY = 'street-brawl-maker.slots.v1';
 export const MAX_PROJECT_SLOTS = 6;
 const SLOT_KEY_PREFIX = 'street-brawl-maker.slot.';
 export const PROJECT_FORMAT = 'street-brawl-maker-project';
-export const PROJECT_FILE_VERSION = 4;
+export const PROJECT_FILE_VERSION = 5;
 export const PROJECT_FILE_NAME = 'street-brawl-maker-project.json';
 export const DLC_FORMAT = 'street-brawl-maker-dlc';
 export const DLC_FILE_VERSION = 1;
@@ -135,6 +135,16 @@ function cloneShapes(shapes) {
   if (!shapes || typeof shapes !== 'object') return undefined;
   const rect = (r) =>
     r && typeof r === 'object' ? { x: r.x, y: r.y, w: r.w, h: r.h } : undefined;
+  // Per-frame attack boxes (slots 7..14) are the current form; older saves
+  // and packs carry one box pair per attack move and are migrated on load.
+  const frames = {};
+  if (shapes.frames && typeof shapes.frames === 'object') {
+    for (const slot of Object.keys(shapes.frames)) {
+      const f = shapes.frames[slot];
+      if (!f || typeof f !== 'object') continue;
+      frames[slot] = { hitbox: rect(f.hitbox), hurtbox: rect(f.hurtbox) };
+    }
+  }
   const attacks = {};
   if (shapes.attacks && typeof shapes.attacks === 'object') {
     for (const key of Object.keys(shapes.attacks)) {
@@ -143,7 +153,9 @@ function cloneShapes(shapes) {
       attacks[key] = { hitbox: rect(a.hitbox), hurtbox: rect(a.hurtbox) };
     }
   }
-  return { baseHurtbox: rect(shapes.baseHurtbox), attacks };
+  const out = { baseHurtbox: rect(shapes.baseHurtbox), frames };
+  if (Object.keys(attacks).length > 0) out.attacks = attacks;
+  return out;
 }
 
 function cloneStage(stage) {
