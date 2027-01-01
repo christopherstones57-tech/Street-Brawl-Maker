@@ -10,8 +10,11 @@ import {
   projectSummary,
   getDifficulty,
   setDifficulty,
+  getPlayerFighter,
+  setPlayerFighter,
   PROJECT_FILE_NAME
 } from '../project/projectStore.js';
+import { characterStore } from '../characters/characterStore.js';
 import { DIFFICULTY_ORDER, difficultyDef } from '../combat.js';
 import { stageStore } from '../stage/stageStore.js';
 import { preloadLayerImages } from '../stage/layerImages.js';
@@ -56,6 +59,8 @@ export class ProjectScene extends Phaser.Scene {
     this.importing = false;
     this.importInput = null;
     this.dlcChoiceOpen = false;
+    this.fighterPickerOpen = false;
+    this.fighterPickerPage = 0;
     this.root = null;
     this.statusText = null;
     this.status = {
@@ -97,6 +102,10 @@ export class ProjectScene extends Phaser.Scene {
 
   onEscape() {
     if (this.importing) return;
+    if (this.fighterPickerOpen) {
+      this.closeFighterPicker();
+      return;
+    }
     if (this.dlcChoiceOpen) {
       this.dlcChoiceOpen = false;
       this.buildUI();
@@ -110,6 +119,7 @@ export class ProjectScene extends Phaser.Scene {
     this.leaving = true;
     haptic('tick');
     saveProject();
+    this.registry.set('waveTest', null);
     preloadLayerImages(stageStore.stage.layers).then(() => {
       this.scene.start('Brawl');
     });
@@ -120,6 +130,7 @@ export class ProjectScene extends Phaser.Scene {
     this.leaving = true;
     haptic('tick');
     saveProject();
+    this.registry.set('waveTest', null);
     this.registry.set('stagePlaytest', true);
     preloadLayerImages(stageStore.stage.layers).then(() => {
       this.scene.start('Brawl');
@@ -238,6 +249,8 @@ export class ProjectScene extends Phaser.Scene {
       gap +
       diffH +
       gap +
+      diffH +
+      gap +
       btnH +
       gap +
       btnH +
@@ -350,6 +363,39 @@ export class ProjectScene extends Phaser.Scene {
     }
     y += diffH + gap;
 
+    // Fighter: which character from the cast you play as in Play mode.
+    const fighterId = getPlayerFighter();
+    const fighterChar = characterStore.get(fighterId);
+    const fighterName = fighterChar ? fighterChar.name : 'REX';
+    const fighterRole =
+      fighterChar && fighterChar.role === 'player'
+        ? 'PLAYER'
+        : fighterChar && fighterChar.role === 'boss'
+          ? 'BOSS'
+          : 'ENEMY';
+    const fighterW = Math.floor((panelW - 6) * 0.66);
+    this.addButton(
+      bx,
+      y,
+      fighterW,
+      diffH,
+      `FIGHTER  ${fighterName} (${fighterRole})`,
+      () => this.openFighterPicker(),
+      compact ? 8 : 10,
+      { fill: COL.blue, stroke: COL.blueStroke, text: '#bae6fd' }
+    );
+    this.addButton(
+      bx + fighterW + 6,
+      y,
+      panelW - fighterW - 6,
+      diffH,
+      'RECORDS',
+      () => this.openRecords(),
+      compact ? 8 : 10,
+      { stroke: COL.gold, text: '#fde68a' }
+    );
+    y += diffH + gap;
+
     const btnFont = compact ? 12 : 14;
     // PLAY.
     this.addButton(bx, y, panelW, btnH, 'PLAY', () => this.play(), btnFont + 2, {
@@ -428,12 +474,138 @@ export class ProjectScene extends Phaser.Scene {
     }).setOrigin(0.5);
     this.refreshStatus();
     if (this.dlcChoiceOpen) this.buildDlcChoice();
+    if (this.fighterPickerOpen) this.buildFighterPicker();
   }
 
   chooseDifficulty(id) {
     if (this.leaving || this.importing) return;
     haptic('tick');
     setDifficulty(id);
+    this.buildUI();
+  }
+
+  openRecords() {
+    if (this.leaving || this.importing) return;
+    haptic('tick');
+    this.leaving = true;
+    saveProject();
+    this.scene.start('Records');
+  }
+
+  openFighterPicker() {
+    if (this.leaving || this.importing) return;
+    haptic('tick');
+    this.fighterPickerOpen = true;
+    this.fighterPickerPage = 0;
+    this.buildUI();
+  }
+
+  closeFighterPicker() {
+    if (!this.fighterPickerOpen) return;
+    haptic('tick');
+    this.fighterPickerOpen = false;
+    this.buildUI();
+  }
+
+  chooseFighter(id) {
+    if (this.leaving || this.importing) return;
+    haptic('tick');
+    if (!setPlayerFighter(id)) return;
+    const char = characterStore.get(id);
+    this.fighterPickerOpen = false;
+    this.setStatus(`Playing as ${char ? char.name : 'REX'}.`, 'ok');
+    this.buildUI();
+  }
+
+  /// The FIGHTER picker: every character in the cast with its name and role,
+  /// paged so the whole roster fits on a phone.
+  buildFighterPicker() {
+    const w = this.scale.width;
+    const h = this.scale.height;
+    const dim = this.add.rectangle(w / 2, h / 2, w, h, 0x050912, 0.84);
+    dim.setInteractive(
+      new Phaser.Geom.Rectangle(0, 0, w, h),
+      Phaser.Geom.Rectangle.Contains
+    );
+    dim.on('pointerdown', () => {});
+    this.root.add(dim);
+
+    const ids = characterStore.ids();
+    const perPage = 6;
+    const totalPages = Math.max(1, Math.ceil(ids.length / perPage));
+    this.fighterPickerPage = Phaser.Math.Clamp(this.fighterPickerPage, 0, totalPages - 1);
+    const panelW = Math.min(w - 24, 420);
+    const panelH = Math.min(h - 24, 440);
+    const px = Math.round((w - panelW) / 2);
+    const py = Math.round((h - panelH) / 2);
+    this.root.add(
+      this.add
+        .rectangle(px + panelW / 2, py + panelH / 2, panelW, panelH, COL.panel, 1)
+        .setStrokeStyle(2, COL.gold, 1)
+    );
+    this.makeText(w / 2, py + 22, 'CHOOSE YOUR FIGHTER', {
+      fontStyle: 'bold',
+      fontSize: '14px',
+      color: '#fde68a'
+    }).setOrigin(0.5);
+
+    const current = getPlayerFighter();
+    const listTop = py + 44;
+    const rowH = Math.min(36, Math.max(26, Math.floor((panelH - 130) / perPage) - 4));
+    const start = this.fighterPickerPage * perPage;
+    const pageIds = ids.slice(start, start + perPage);
+    for (let i = 0; i < pageIds.length; i++) {
+      const char = characterStore.get(pageIds[i]);
+      if (!char) continue;
+      const role =
+        char.role === 'player' ? 'PLAYER' : char.role === 'boss' ? 'BOSS' : 'ENEMY';
+      const active = char.id === current;
+      this.addButton(
+        px + 14,
+        listTop + i * (rowH + 4),
+        panelW - 28,
+        rowH,
+        `${char.name}  \u00b7  ${role}`,
+        () => this.chooseFighter(char.id),
+        rowH < 30 ? 9 : 10,
+        active ? { fill: 0x3b2606, stroke: COL.gold, text: '#fde68a' } : {}
+      );
+    }
+
+    let below = listTop + perPage * (rowH + 4);
+    if (totalPages > 1) {
+      const navW = 30;
+      this.addButton(px + 14, below, navW, 26, '<', () => this.pageFighterPicker(-1), 11);
+      this.makeText(w / 2, below + 13, `${this.fighterPickerPage + 1} / ${totalPages}`, {
+        fontStyle: 'bold',
+        fontSize: '10px',
+        color: '#94a3b8'
+      }).setOrigin(0.5);
+      this.addButton(px + panelW - 14 - navW, below, navW, 26, '>', () => this.pageFighterPicker(1), 11);
+      below += 30;
+    }
+
+    const closeH = 34;
+    this.addButton(
+      px + 14,
+      Math.max(below + 2, py + panelH - closeH - 12),
+      panelW - 28,
+      closeH,
+      'CLOSE',
+      () => this.closeFighterPicker(),
+      10,
+      { stroke: COL.border, text: '#cbd5e1' }
+    );
+  }
+
+  pageFighterPicker(delta) {
+    if (!this.fighterPickerOpen) return;
+    const ids = characterStore.ids();
+    const totalPages = Math.max(1, Math.ceil(ids.length / 6));
+    const next = Phaser.Math.Clamp(this.fighterPickerPage + delta, 0, totalPages - 1);
+    if (next === this.fighterPickerPage) return;
+    haptic('tick');
+    this.fighterPickerPage = next;
     this.buildUI();
   }
 

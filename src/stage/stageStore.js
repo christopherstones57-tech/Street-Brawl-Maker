@@ -11,7 +11,8 @@ import {
   LANE_MAX_Y,
   MAX_WAVE_COUNT,
   BREAKABLE,
-  normalizePropDrop
+  normalizePropDrop,
+  normalizePickupKind
 } from '../combat.js';
 import { propStore } from '../props/propStore.js';
 import {
@@ -567,7 +568,6 @@ export const stageStore = {
     const pickups = [];
     for (const item of Array.isArray(saved.pickups) ? saved.pickups : []) {
       if (!item || typeof item !== 'object') continue;
-      if (item.kind !== undefined && item.kind !== 'chicken') continue;
       const rawX = finiteNumber(item.x, NaN);
       const rawY = finiteNumber(item.y, NaN);
       if (!Number.isFinite(rawX) || !Number.isFinite(rawY)) continue;
@@ -576,7 +576,7 @@ export const stageStore = {
       else used.add(id);
       pickups.push({
         id,
-        kind: 'chicken',
+        kind: normalizePickupKind(item.kind),
         x: Math.max(40, Math.min(STAGE_WIDTH - 40, Math.round(rawX))),
         y: Math.max(
           LANE_MIN_Y,

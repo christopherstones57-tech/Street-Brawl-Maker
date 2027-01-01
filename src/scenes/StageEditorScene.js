@@ -13,7 +13,9 @@ import {
   MAX_WAVE_BOSSES,
   BREAKABLE,
   PROP_DROPS,
-  normalizePropDrop
+  PICKUP_KINDS,
+  normalizePropDrop,
+  normalizePickupKind
 } from '../combat.js';
 import { buildBuiltinProps } from '../props/imageProps.js';
 import { ensureCharacterStore } from '../art/characterArt.js';
@@ -104,6 +106,7 @@ export class StageEditorScene extends Phaser.Scene {
     if (this.tab === undefined) this.tab = 'props';
     if (this.tool === undefined) this.tool = 'move';
     if (this.wavePicker === undefined) this.wavePicker = false;
+    if (this.pickupTool === undefined) this.pickupTool = 'chicken';
     if (this.pickerPage === undefined) this.pickerPage = 0;
     if (this.selectedPropId === undefined) {
       const ids = propStore.ids();
@@ -122,6 +125,7 @@ export class StageEditorScene extends Phaser.Scene {
 
   create() {
     this.leaving = false;
+    this.registry.set('waveTest', null);
     this.destroyed = false;
     this.root = null;
     this.panelContent = null;
@@ -198,7 +202,22 @@ export class StageEditorScene extends Phaser.Scene {
     this.stopInteraction();
     haptic('tick');
     saveProject();
+    this.registry.set('waveTest', null);
     this.registry.set('stagePlaytest', playtest === true);
+    this.scene.start('Brawl');
+  }
+
+  /// Playtest only the selected wave: the brawl starts beside the wave's
+  /// trigger with the player at full health and only that wave's lineup and
+  /// boss rules, leaving the stage start and high score untouched.
+  testWave(wave) {
+    if (!wave || this.leaving) return;
+    this.leaving = true;
+    this.stopInteraction();
+    haptic('tick');
+    saveProject();
+    this.registry.set('waveTest', { waveId: wave.id });
+    this.registry.set('stagePlaytest', true);
     this.scene.start('Brawl');
   }
 
@@ -542,7 +561,7 @@ export class StageEditorScene extends Phaser.Scene {
     if (this.selection && this.selection.type === 'wave' && !this.selectedWave()) {
       this.selection = null;
     }
-    if (this.selection && this.selection.type === 'chicken' && !this.selectedChicken()) {
+    if (this.selection && this.selection.type === 'pickup' && !this.selectedPickup()) {
       this.selection = null;
     }
     if (!stage.layers.some((l) => l.id === this.selectedLayerId)) {
@@ -1361,49 +1380,77 @@ export class StageEditorScene extends Phaser.Scene {
     );
     y += bh + 6;
 
-    // Roast chicken row: collectibles the player walks over to get health back.
-    const chickens = stage.pickups || [];
+    // Pickups row: collectibles the player walks over (roast chickens and
+    // medkits heal, stars pay bonus score).
+    const pickups = stage.pickups || [];
     this.makeText(
       cx,
-      y + 14,
-      `ROAST CHICKENS ${chickens.length}`,
-      { fontStyle: 'bold', fontSize: '10px', color: '#fde68a' },
+      y + 7,
+      `PICKUPS ${pickups.length}`,
+      { fontStyle: 'bold', fontSize: '9px', color: '#fde68a' },
       this.panelContent
     ).setOrigin(0, 0.5);
-    this.addButton(
-      cx + cw - startW,
-      y,
-      startW,
-      bh,
-      this.tool === 'place-chicken' ? 'TAP STAGE...' : '+ ADD CHICKEN',
-      () => this.togglePlaceChicken(),
-      9,
-      this.panelContent,
-      this.tool === 'place-chicken' ? { active: true, fill: 0x3b2606 } : null
-    );
+    y += 16;
+    const pickupNames = { chicken: 'CHICKEN', medkit: 'MEDKIT', star: 'STAR' };
+    const pw = Math.floor((cw - 8) / 3);
+    for (let i = 0; i < PICKUP_KINDS.length; i++) {
+      const kind = PICKUP_KINDS[i];
+      const armed = this.tool === 'place-pickup' && this.pickupTool === kind;
+      this.addButton(
+        cx + i * (pw + 4),
+        y,
+        pw,
+        bh,
+        armed ? 'TAP STAGE' : `+ ${pickupNames[kind]}`,
+        () => this.togglePlacePickup(kind),
+        8,
+        this.panelContent,
+        armed ? { active: true, fill: 0x3b2606, stroke: COL.gold, text: '#fde68a' } : null
+      );
+    }
     y += bh + 6;
 
-    const chicken = this.selectedChicken();
-    if (chicken) {
+    const pickup = this.selectedPickup();
+    if (pickup) {
+      const kind = normalizePickupKind(pickup.kind);
+      const fullNames = { chicken: 'ROAST CHICKEN', medkit: 'MEDKIT', star: 'STAR' };
       this.makeText(
         cx,
         y + 7,
-        `CHICKEN  x ${Math.round(chicken.x)}  y ${Math.round(chicken.y)}`,
+        `${fullNames[kind]}  x ${Math.round(pickup.x)}  y ${Math.round(pickup.y)}`,
         { fontStyle: 'bold', fontSize: '9px', color: '#fde68a' },
         this.panelContent
       ).setOrigin(0, 0.5);
+      y += 16;
+      for (let i = 0; i < PICKUP_KINDS.length; i++) {
+        const option = PICKUP_KINDS[i];
+        this.addButton(
+          cx + i * (pw + 4),
+          y,
+          pw,
+          bh,
+          pickupNames[option],
+          () => this.setPickupKind(option),
+          8,
+          this.panelContent,
+          kind === option
+            ? { active: true, fill: 0x3b2606, stroke: COL.gold, text: '#fde68a' }
+            : null
+        );
+      }
+      y += bh + 4;
       this.addButton(
         cx,
-        y + 16,
+        y,
         cw,
         bh,
-        'DELETE CHICKEN',
-        () => this.deleteSelectedChicken(),
+        'DELETE PICKUP',
+        () => this.deleteSelectedPickup(),
         9,
         this.panelContent,
         { fill: 0x2b1418, stroke: 0xfb7185, text: '#fecdd3' }
       );
-      y += bh + 22;
+      y += bh + 6;
     }
 
     const wave = this.selection && this.selection.type === 'wave'
@@ -1471,6 +1518,20 @@ export class StageEditorScene extends Phaser.Scene {
         );
         y += bh + 6;
       }
+      // Playtest just this wave: the brawl opens beside the wave's trigger
+      // with only this lineup and its boss rules.
+      this.addButton(
+        cx,
+        y,
+        cw,
+        bh,
+        'TEST WAVE',
+        () => this.testWave(wave),
+        10,
+        this.panelContent,
+        { fill: 0x14532d, stroke: 0x86efac, text: '#dcfce7' }
+      );
+      y += bh + 6;
     } else {
       this.makeText(
         cx,
@@ -1698,32 +1759,35 @@ export class StageEditorScene extends Phaser.Scene {
     this.rebuildPanel();
   }
 
-  /// Arm the roast chicken tool: the next tap on the street drops a chicken
-  /// there, ready to be dragged or deleted.
-  togglePlaceChicken() {
-    this.tool = this.tool === 'place-chicken' ? 'move' : 'place-chicken';
+  /// Arm the pickup tool for one kind (roast chicken, medkit or star): the
+  /// next tap on the street drops that pickup there.
+  togglePlacePickup(kind) {
+    const next = normalizePickupKind(kind);
+    const same = this.tool === 'place-pickup' && this.pickupTool === next;
+    this.tool = same ? 'move' : 'place-pickup';
+    if (!same) this.pickupTool = next;
     this.selection = null;
     haptic('tick');
     this.rebuildPanel();
   }
 
-  selectedChicken() {
-    if (!this.selection || this.selection.type !== 'chicken') return null;
+  selectedPickup() {
+    if (!this.selection || this.selection.type !== 'pickup') return null;
     return (stageStore.stage.pickups || []).find((p) => p.id === this.selection.id) || null;
   }
 
-  placeChicken(wx, wy) {
+  placePickup(kind, wx, wy) {
     this.pushUndo();
     const stage = stageStore.stage;
     if (!Array.isArray(stage.pickups)) stage.pickups = [];
-    const chicken = {
+    const pickup = {
       id: stageStore.newId('pickup'),
-      kind: 'chicken',
+      kind: normalizePickupKind(kind),
       x: clamp(Math.round(wx), 40, stage.width - 40),
       y: clamp(Math.round(wy), LANE_MIN_Y, LANE_MAX_Y)
     };
-    stage.pickups.push(chicken);
-    this.selection = { type: 'chicken', id: chicken.id };
+    stage.pickups.push(pickup);
+    this.selection = { type: 'pickup', id: pickup.id };
     this.tab = 'events';
     this.tool = 'move';
     haptic('impact');
@@ -1731,12 +1795,25 @@ export class StageEditorScene extends Phaser.Scene {
     this.markDirty();
   }
 
-  deleteSelectedChicken() {
-    const chicken = this.selectedChicken();
-    if (!chicken) return;
+  /// Switch a placed pickup between Roast Chicken, Medkit and Star.
+  setPickupKind(kind) {
+    const pickup = this.selectedPickup();
+    if (!pickup) return;
+    const next = normalizePickupKind(kind);
+    if (normalizePickupKind(pickup.kind) === next) return;
+    this.pushUndo();
+    pickup.kind = next;
+    haptic('tick');
+    this.rebuildPanel();
+    this.markDirty();
+  }
+
+  deleteSelectedPickup() {
+    const pickup = this.selectedPickup();
+    if (!pickup) return;
     this.pushUndo();
     const stage = stageStore.stage;
-    stage.pickups = (stage.pickups || []).filter((p) => p.id !== chicken.id);
+    stage.pickups = (stage.pickups || []).filter((p) => p.id !== pickup.id);
     this.selection = null;
     haptic('tick');
     this.rebuildPanel();
@@ -2081,7 +2158,8 @@ export class StageEditorScene extends Phaser.Scene {
 
     for (const c of stage.pickups || []) {
       const p = this.worldToScreen(c.x, c.y);
-      const selected = sel && sel.type === 'chicken' && sel.id === c.id;
+      const selected = sel && sel.type === 'pickup' && sel.id === c.id;
+      const kind = normalizePickupKind(c.kind);
       if (selected) {
         ctx.strokeStyle = COL.gold;
         ctx.lineWidth = 2;
@@ -2089,28 +2167,55 @@ export class StageEditorScene extends Phaser.Scene {
         ctx.arc(p.x, p.y - 12, 14, 0, Math.PI * 2);
         ctx.stroke();
       }
-      // A little roast chicken on a plate, matching the pickup in play.
-      ctx.fillStyle = '#fef3c7';
       ctx.strokeStyle = '#0f172a';
       ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.ellipse(p.x, p.y - 7, 9, 3, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#d97706';
-      ctx.beginPath();
-      ctx.ellipse(p.x, p.y - 14, 7, 5, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.strokeStyle = '#f8fafc';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(p.x - 5, p.y - 18);
-      ctx.lineTo(p.x - 9, p.y - 22);
-      ctx.moveTo(p.x + 5, p.y - 18);
-      ctx.lineTo(p.x + 9, p.y - 22);
-      ctx.stroke();
-      this.drawMarkerLabel(ctx, 'FOOD', p.x + 13, p.y - 14, '#fcd34d');
+      if (kind === 'medkit') {
+        // A white medkit with a red cross, matching the pickup in play.
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillRect(p.x - 9, p.y - 22, 18, 14);
+        ctx.strokeRect(p.x - 9, p.y - 22, 18, 14);
+        ctx.fillStyle = '#e11d48';
+        ctx.fillRect(p.x - 2, p.y - 20, 4, 10);
+        ctx.fillRect(p.x - 5, p.y - 17, 10, 4);
+        this.drawMarkerLabel(ctx, 'MEDIC', p.x + 14, p.y - 15, '#fecdd3');
+      } else if (kind === 'star') {
+        // A gold star worth bonus score.
+        ctx.fillStyle = '#fde047';
+        ctx.beginPath();
+        for (let i = 0; i < 10; i++) {
+          const r = i % 2 === 0 ? 9 : 4;
+          const a = -Math.PI / 2 + (i * Math.PI) / 5;
+          const px = p.x + Math.cos(a) * r;
+          const py = p.y - 14 + Math.sin(a) * r;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        this.drawMarkerLabel(ctx, 'STAR', p.x + 13, p.y - 15, '#fde68a');
+      } else {
+        // A little roast chicken on a plate.
+        ctx.fillStyle = '#fef3c7';
+        ctx.beginPath();
+        ctx.ellipse(p.x, p.y - 7, 9, 3, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#d97706';
+        ctx.beginPath();
+        ctx.ellipse(p.x, p.y - 14, 7, 5, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.strokeStyle = '#f8fafc';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(p.x - 5, p.y - 18);
+        ctx.lineTo(p.x - 9, p.y - 22);
+        ctx.moveTo(p.x + 5, p.y - 18);
+        ctx.lineTo(p.x + 9, p.y - 22);
+        ctx.stroke();
+        this.drawMarkerLabel(ctx, 'FOOD', p.x + 13, p.y - 14, '#fcd34d');
+      }
     }
 
     if (sel && sel.type === 'prop') {
@@ -2212,7 +2317,9 @@ export class StageEditorScene extends Phaser.Scene {
       ctx.fill();
     }
     for (const c of stage.pickups || []) {
-      ctx.fillStyle = '#fbbf24';
+      const kind = normalizePickupKind(c.kind);
+      ctx.fillStyle =
+        kind === 'medkit' ? '#fca5a5' : kind === 'star' ? '#fde047' : '#fbbf24';
       ctx.beginPath();
       ctx.arc(mapX(c.x), mapY(c.y), 2, 0, Math.PI * 2);
       ctx.fill();
@@ -2280,16 +2387,16 @@ export class StageEditorScene extends Phaser.Scene {
       }
     }
     if (bestWave) return { type: 'wave', id: bestWave.id };
-    let bestChicken = null;
-    let bestChickenD = 16;
+    let bestPickup = null;
+    let bestPickupD = 16;
     for (const c of stage.pickups || []) {
       const d = markerDist(c.x, c.y);
-      if (d < bestChickenD) {
-        bestChickenD = d;
-        bestChicken = c;
+      if (d < bestPickupD) {
+        bestPickupD = d;
+        bestPickup = c;
       }
     }
-    if (bestChicken) return { type: 'chicken', id: bestChicken.id };
+    if (bestPickup) return { type: 'pickup', id: bestPickup.id };
     if (stage.start && markerDist(stage.start.x, stage.start.y) < 18) {
       return { type: 'start', id: 'start' };
     }
@@ -2412,8 +2519,8 @@ export class StageEditorScene extends Phaser.Scene {
       this.placeStart(world.x, world.y);
       return;
     }
-    if (this.tool === 'place-chicken') {
-      this.placeChicken(world.x, world.y);
+    if (this.tool === 'place-pickup') {
+      this.placePickup(this.pickupTool, world.x, world.y);
       return;
     }
 
@@ -2448,14 +2555,14 @@ export class StageEditorScene extends Phaser.Scene {
           offsetX: world.x - start.x,
           offsetY: world.y - start.y
         };
-      } else if (hit.type === 'chicken') {
-        const chicken = this.selectedChicken();
-        if (chicken) {
+      } else if (hit.type === 'pickup') {
+        const pickup = this.selectedPickup();
+        if (pickup) {
           this.drag = {
             pointerId: pointer.id,
             type: 'item',
-            offsetX: world.x - chicken.x,
-            offsetY: world.y - chicken.y
+            offsetX: world.x - pickup.x,
+            offsetY: world.y - pickup.y
           };
         }
       }
@@ -2524,11 +2631,11 @@ export class StageEditorScene extends Phaser.Scene {
         stage.start.x = clamp(Math.round(world.x - this.drag.offsetX), 40, stage.width - 40);
         stage.start.y = clamp(Math.round(world.y - this.drag.offsetY), LANE_MIN_Y, LANE_MAX_Y);
         this.markDirty();
-      } else if (this.selection && this.selection.type === 'chicken') {
-        const chicken = this.selectedChicken();
-        if (!chicken) return;
-        chicken.x = clamp(Math.round(world.x - this.drag.offsetX), 40, stage.width - 40);
-        chicken.y = clamp(Math.round(world.y - this.drag.offsetY), LANE_MIN_Y, LANE_MAX_Y);
+      } else if (this.selection && this.selection.type === 'pickup') {
+        const pickup = this.selectedPickup();
+        if (!pickup) return;
+        pickup.x = clamp(Math.round(world.x - this.drag.offsetX), 40, stage.width - 40);
+        pickup.y = clamp(Math.round(world.y - this.drag.offsetY), LANE_MIN_Y, LANE_MAX_Y);
         this.markDirty();
       }
       return;
@@ -2555,7 +2662,7 @@ export class StageEditorScene extends Phaser.Scene {
         this.selection &&
         (this.selection.type === 'wave' ||
           this.selection.type === 'start' ||
-          this.selection.type === 'chicken')
+          this.selection.type === 'pickup')
       ) {
         this.rebuildPanel();
       }

@@ -131,6 +131,11 @@ const SOUNDS = {
     makeNoise(ctx, t + 0.14, 'lowpass', 1800, 150, 0.9, 0.34, 0.3, 0.004);
     makeTone(ctx, t + 0.14, 'sine', 95, 44, 0.28, 0.28, 0.005);
   },
+  specialReady(ctx, t) {
+    // A short two-note chime when a special stock comes back.
+    makeTone(ctx, t, 'triangle', 660, 880, 0.12, 0.16, 0.01);
+    makeTone(ctx, t + 0.11, 'sine', 990, 1320, 0.2, 0.14, 0.012);
+  },
   bossCharge(ctx, t) {
     makeTone(ctx, t, 'sawtooth', 70, 420, 0.55, 0.16, 0.05);
     makeTone(ctx, t, 'square', 46, 180, 0.6, 0.1, 0.06);

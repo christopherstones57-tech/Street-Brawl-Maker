@@ -6,25 +6,29 @@ import {
   ATTACKS,
   PHYSICS,
   PLAYER,
+  SPECIAL_METER,
   THROW,
   STAGE_WIDTH,
   LANE_MIN_Y,
   LANE_MAX_Y,
   attackBox
 } from '../combat.js';
-import { framesForCharacter } from '../characters/characterStore.js';
+import { framesForCharacter, characterStore } from '../characters/characterStore.js';
 import { playSfx } from '../audio/sfx.js';
 import { haptic } from '../haptics.js';
 import { Fighter } from './Fighter.js';
 
 export class Player extends Fighter {
-  constructor(scene, x, y) {
+  constructor(scene, x, y, fighterId = 'player') {
+    // Play as whichever character was picked in the Save / Share screen, using
+    // its own sheet, boxes and frame count; Rex when it is missing.
+    const kind = characterStore.get(fighterId) ? fighterId : 'player';
     super(
       scene,
       x,
       y,
-      'player',
-      framesForCharacter('player'),
+      kind,
+      framesForCharacter(kind),
       PLAYER.bodyWidth,
       PLAYER.bodyHeight,
       { team: 'player' }
@@ -34,10 +38,12 @@ export class Player extends Fighter {
     this.maxSpecials = PLAYER.maxSpecials;
     this.health = this.maxHealth;
     this.specials = this.maxSpecials;
+    this.specialCharge = 0;
     this.hurtTime = 0;
     this.invulnUntil = 0;
     this.animTime = 0;
     this.grabTarget = null;
+    this.heldWeapon = null;
     this.reset(x, y);
   }
 
@@ -56,12 +62,14 @@ export class Player extends Fighter {
 
     this.health = this.maxHealth;
     this.specials = this.maxSpecials;
+    this.specialCharge = 0;
     this.hurtTime = 0;
     this.invulnUntil = 0;
     this.state = 'idle';
     this.stateTime = 0;
     this.animTime = 0;
     this.grabTarget = null;
+    this.heldWeapon = null;
     this.hitSet.clear();
     this.setFacing(1);
     this.playFrame(this.animSet.idle[0]);
@@ -186,6 +194,11 @@ export class Player extends Fighter {
       return;
     }
     if (intent.punch) {
+      if (this.heldWeapon) {
+        this.throwHeldWeapon();
+        this.updateShadow();
+        return;
+      }
       const target =
         this.scene && this.scene.findGrabTarget ? this.scene.findGrabTarget(this) : null;
       if (!target || !this.startGrab(target)) this.startGroundAttack('punch');
@@ -328,6 +341,14 @@ export class Player extends Fighter {
     playSfx(kind);
   }
 
+  /// Punch while holding a street weapon throws it forward instead.
+  throwHeldWeapon() {
+    const kind = this.heldWeapon;
+    this.heldWeapon = null;
+    this.startGroundAttack('punch');
+    if (this.scene && this.scene.throwWeapon) this.scene.throwWeapon(this, kind);
+  }
+
   updateGroundAttack() {
     const def = this.state === 'special' ? ATTACKS.special : ATTACKS[this.state];
     if (this.stateTime < 85) {
@@ -379,6 +400,26 @@ export class Player extends Fighter {
     playSfx('special');
     haptic('charge');
     if (this.scene.onPlayerSpecial) this.scene.onPlayerSpecial(this);
+  }
+
+  /// A landed hit fills the special meter; a full meter grants one special
+  /// stock back (up to the maximum) and clears the meter. Returns true when a
+  /// stock came back.
+  addSpecialCharge(amount = SPECIAL_METER.chargePerHit) {
+    if (this.specials >= this.maxSpecials) {
+      this.specialCharge = 0;
+      return false;
+    }
+    this.specialCharge = Math.min(
+      SPECIAL_METER.maxCharge,
+      (this.specialCharge || 0) + amount
+    );
+    if (this.specialCharge >= SPECIAL_METER.maxCharge) {
+      this.specialCharge = 0;
+      this.specials = Math.min(this.maxSpecials, this.specials + 1);
+      return true;
+    }
+    return false;
   }
 
   /// True while the player is swinging, kicking, diving, throwing or firing

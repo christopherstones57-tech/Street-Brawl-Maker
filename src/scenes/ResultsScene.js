@@ -37,9 +37,12 @@ function cleanResult(raw) {
   };
   return {
     won: Boolean(r.won),
+    waveTest: Boolean(r.waveTest),
     score: num(r.score),
     highScore: num(r.highScore),
     newRecord: Boolean(r.newRecord),
+    bestCombo: num(r.bestCombo),
+    comboRecord: Boolean(r.comboRecord),
     enemies: num(r.enemies),
     props: num(r.props),
     timeMs: num(r.timeMs)
@@ -90,7 +93,8 @@ export class ResultsScene extends Phaser.Scene {
   }
 
   onEscape() {
-    this.toProject();
+    if (this.result.waveTest) this.backToEditor();
+    else this.toProject();
   }
 
   onRetryKey() {
@@ -113,6 +117,17 @@ export class ResultsScene extends Phaser.Scene {
     haptic('tick');
     setMusicPaused(true);
     this.scene.start('Project');
+  }
+
+  /// Return to the stage editor from a wave playtest, with the tested wave
+  /// still selected.
+  backToEditor() {
+    if (this.leaving) return;
+    this.leaving = true;
+    haptic('tick');
+    setMusicPaused(true);
+    this.registry.set('waveTest', null);
+    this.scene.start('StageEditor');
   }
 
   makeText(x, y, value, style) {
@@ -188,6 +203,12 @@ export class ResultsScene extends Phaser.Scene {
         gold: true,
         tag: r.newRecord ? 'NEW RECORD' : null
       },
+      {
+        label: 'BEST COMBO',
+        value: String(r.bestCombo),
+        gold: r.comboRecord,
+        tag: r.comboRecord ? 'NEW RECORD' : null
+      },
       { label: 'ENEMIES DEFEATED', value: String(r.enemies) },
       { label: 'PROPS SMASHED', value: String(r.props) },
       { label: won ? 'CLEAR TIME' : 'RUN TIME', value: formatTime(r.timeMs) }
@@ -251,9 +272,14 @@ export class ResultsScene extends Phaser.Scene {
     }
 
     // RETRY and PROJECT: stacked full width on phones, side by side on wide screens.
+    // A wave playtest offers RETRY WAVE and BACK TO EDITOR instead.
+    const primaryLabel = r.waveTest ? 'RETRY WAVE' : 'RETRY';
+    const secondaryLabel = r.waveTest ? 'BACK TO EDITOR' : 'PROJECT';
+    const primaryFn = () => this.retry();
+    const secondaryFn = r.waveTest ? () => this.backToEditor() : () => this.toProject();
     const by = h - edge - buttonsH;
     if (stacked) {
-      this.addButton(px, by, panelW, btnH, 'RETRY', () => this.retry(), 13, {
+      this.addButton(px, by, panelW, btnH, primaryLabel, primaryFn, 13, {
         fill: COL.green,
         stroke: COL.greenStroke,
         text: '#dcfce7'
@@ -263,14 +289,14 @@ export class ResultsScene extends Phaser.Scene {
         by + btnH + btnGap,
         panelW,
         btnH,
-        'PROJECT',
-        () => this.toProject(),
+        secondaryLabel,
+        secondaryFn,
         13,
         { stroke: COL.gold, text: '#fde68a' }
       );
     } else {
       const half = Math.floor((panelW - btnGap) / 2);
-      this.addButton(px, by, half, btnH, 'RETRY', () => this.retry(), 13, {
+      this.addButton(px, by, half, btnH, primaryLabel, primaryFn, 13, {
         fill: COL.green,
         stroke: COL.greenStroke,
         text: '#dcfce7'
@@ -280,8 +306,8 @@ export class ResultsScene extends Phaser.Scene {
         by,
         panelW - half - btnGap,
         btnH,
-        'PROJECT',
-        () => this.toProject(),
+        secondaryLabel,
+        secondaryFn,
         13,
         { stroke: COL.gold, text: '#fde68a' }
       );

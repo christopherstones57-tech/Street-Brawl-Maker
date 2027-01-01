@@ -8,6 +8,7 @@ import {
   BOSS_SPECIAL,
   BREAKABLE,
   PROP_DROPS,
+  WEAPON,
   COMBO,
   DAWDLE,
   ENEMY,
@@ -24,7 +25,8 @@ import {
   difficultyDef,
   boxesOverlap,
   hurtBox,
-  normalizePropDrop
+  normalizePropDrop,
+  normalizePickupKind
 } from '../combat.js';
 import { buildBuiltinProps } from '../props/imageProps.js';
 import { ensureCharacterStore } from '../art/characterArt.js';
@@ -38,7 +40,15 @@ import { getLayerImage, getLayerGif, gifFrameIndex } from '../stage/layerImages.
 import { readGamepad } from '../gamepad.js';
 import { startMusic, setMusicPaused } from '../audio/music.js';
 import { playSfx, playKoCry } from '../audio/sfx.js';
-import { submitScore, getHighScore, getDifficulty } from '../project/projectStore.js';
+import {
+  submitScore,
+  getHighScore,
+  getDifficulty,
+  getBestCombo,
+  submitBestCombo,
+  submitRunRecords,
+  getPlayerFighter
+} from '../project/projectStore.js';
 import {
   rememberPlayerAction,
   rememberPlayerHit,
@@ -153,6 +163,48 @@ function ensurePickupTextures(scene) {
   }
 }
 
+/// Textures for the throwable street weapons a broken prop can leave behind:
+/// a green glass bottle and a wooden street crate.
+function ensureWeaponTextures(scene) {
+  if (!scene.textures.exists('weapon-bottle')) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 22;
+    canvas.height = 22;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#16a34a';
+    ctx.strokeStyle = '#052e16';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(7, 8, 8, 12, 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillRect(9, 3, 4, 6);
+    ctx.strokeRect(9, 3, 4, 6);
+    ctx.fillStyle = '#86efac';
+    ctx.fillRect(8, 11, 2, 7);
+    scene.textures.addCanvas('weapon-bottle', canvas);
+  }
+  if (!scene.textures.exists('weapon-crate')) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 22;
+    canvas.height = 22;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#a16207';
+    ctx.strokeStyle = '#3b1d06';
+    ctx.lineWidth = 2;
+    ctx.fillRect(3, 4, 16, 14);
+    ctx.strokeRect(3, 4, 16, 14);
+    ctx.strokeStyle = '#713f12';
+    ctx.beginPath();
+    ctx.moveTo(4, 5);
+    ctx.lineTo(18, 17);
+    ctx.moveTo(18, 5);
+    ctx.lineTo(4, 17);
+    ctx.stroke();
+    scene.textures.addCanvas('weapon-crate', canvas);
+  }
+}
+
 /// Shockwave texture for boss ground slams: a jagged crest of golden fire
 /// that travels out along the street and has to be jumped over.
 function ensureBossTextures(scene) {
@@ -209,7 +261,23 @@ export class BrawlScene extends Phaser.Scene {
 
     this.stage = stageStore.stage;
     this.weatherId = this.stage.weather || 'clear';
-    this.waves = [...(this.stage.waves || [])].sort((a, b) => a.x - b.x);
+    const sortedWaves = [...(this.stage.waves || [])].sort((a, b) => a.x - b.x);
+    this.stageWaves = sortedWaves;
+    this.waves = sortedWaves;
+    // A single-wave playtest started from the stage editor: only that wave
+    // spawns, the player starts beside its trigger and the stage start and
+    // high score are left as they are.
+    this.waveTest = null;
+    const waveTest = this.registry.get('waveTest');
+    if (waveTest && typeof waveTest === 'object' && typeof waveTest.waveId === 'string') {
+      const target = (this.stage.waves || []).find(
+        (w) => w && w.id === waveTest.waveId
+      );
+      if (target) {
+        this.waveTest = { waveId: target.id };
+        this.waves = [target];
+      }
+    }
     this.waveIndex = 0;
     this.spawnQueue = [];
     this.phase = 'title';
@@ -218,6 +286,7 @@ export class BrawlScene extends Phaser.Scene {
     this.score = 0;
     this.killed = 0;
     this.combo = 0;
+    this.bestCombo = 0;
     this.comboExpireAt = 0;
     this.dawdleMs = 0;
     this.moveOnNotice = false;
@@ -264,8 +333,8 @@ export class BrawlScene extends Phaser.Scene {
     // bodies touching on the same lane must never be pushed forward off it.
     this.physics.world.forceX = true;
 
-    const start = this.stage.start || { x: 220, y: GROUND_Y };
-    this.player = new Player(this, start.x, start.y);
+    const start = this.playerSpawn();
+    this.player = new Player(this, start.x, start.y, getPlayerFighter());
     this.enemyGroup = this.physics.add.group();
     // The player can walk into an enemy but never shove it: mid-attack the
     // hitbox does the work, and any other time the collider separates the two
@@ -400,6 +469,9 @@ export class BrawlScene extends Phaser.Scene {
     // Placed street props and solid obstacles, rendered by depth.
     this.breakables = [];
     this.pickups = [];
+    this.weapons = [];
+    this.flyingWeapons = [];
+    this.heldWeapon = null;
     this.shockwaves = [];
     const props = [...(stage.props || [])].sort((a, b) => a.depth - b.depth);
     for (const item of props) {
@@ -635,6 +707,21 @@ export class BrawlScene extends Phaser.Scene {
     this.events.emit('state');
   }
 
+  /// Where the player starts this run: the stage's own start point, or in a
+  /// wave playtest, right beside that wave's trigger on its lane.
+  playerSpawn() {
+    if (this.waveTest) {
+      const wave = this.waves[0];
+      if (wave) {
+        return {
+          x: Phaser.Math.Clamp(wave.x - WAVE_TRIGGER_AHEAD + 8, 60, STAGE_WIDTH - 60),
+          y: Phaser.Math.Clamp(wave.y ?? GROUND_Y, LANE_MIN_Y, LANE_MAX_Y)
+        };
+      }
+    }
+    return this.stage.start || { x: 220, y: GROUND_Y };
+  }
+
   startRun() {
     this.runToken += 1;
     this.time.paused = false;
@@ -651,6 +738,7 @@ export class BrawlScene extends Phaser.Scene {
     this.score = 0;
     this.killed = 0;
     this.combo = 0;
+    this.bestCombo = 0;
     this.comboExpireAt = 0;
     this.dawdleMs = 0;
     this.moveOnNotice = false;
@@ -669,7 +757,7 @@ export class BrawlScene extends Phaser.Scene {
     this.clearShockwaves();
 
     this.physics.world.resume();
-    const start = this.stage.start || { x: 220, y: GROUND_Y };
+    const start = this.playerSpawn();
     this.player.reset(start.x, start.y);
 
     const cam = this.cameras.main;
@@ -707,15 +795,34 @@ export class BrawlScene extends Phaser.Scene {
       this.player.updateShadow();
     }
 
-    const best = submitScore(this.score);
+    // A wave playtest never touches the saved high score or combo record.
+    let best;
+    let comboBest;
+    if (this.waveTest) {
+      best = { highScore: getHighScore(), isNewBest: false };
+      comboBest = { bestCombo: getBestCombo(), isNewBest: false };
+    } else {
+      best = submitScore(this.score);
+      comboBest = submitBestCombo(this.bestCombo);
+      submitRunRecords({
+        won: phase === 'won',
+        timeMs: this.runTimeMs,
+        enemies: this.killed,
+        props: this.propsSmashed
+      });
+    }
     this.highScore = best.highScore;
     this.newHighScore = best.isNewBest;
 
     const result = {
       won: phase === 'won',
+      waveTest: Boolean(this.waveTest),
       score: Math.max(0, Math.floor(this.score)),
       highScore: Math.max(0, Math.floor(this.highScore)),
       newRecord: Boolean(this.newHighScore),
+      bestCombo: Math.max(0, Math.floor(this.bestCombo || 0)),
+      savedBestCombo: Math.max(0, Math.floor(comboBest.bestCombo || 0)),
+      comboRecord: Boolean(comboBest.isNewBest),
       enemies: Math.max(0, Math.floor(this.killed)),
       props: Math.max(0, Math.floor(this.propsSmashed)),
       timeMs: Math.max(0, Math.round(this.runTimeMs))
@@ -741,7 +848,8 @@ export class BrawlScene extends Phaser.Scene {
     while (this.waveIndex < this.waves.length) {
       const wave = this.waves[this.waveIndex];
       if (this.player.x >= wave.x - WAVE_TRIGGER_AHEAD) {
-        this.enqueueWave(wave, this.waveIndex);
+        const stageIndex = this.stageWaves.indexOf(wave);
+        this.enqueueWave(wave, stageIndex >= 0 ? stageIndex : this.waveIndex);
         this.waveIndex += 1;
         activated = true;
       } else {
@@ -775,8 +883,9 @@ export class BrawlScene extends Phaser.Scene {
     for (const id of characterStore.enemyIds()) {
       if (!enemyProfile(id).boss) regular.push(id);
     }
-    const totalWaves = Math.max(1, this.waves.length);
-    const isLastWave = waveNumber >= totalWaves - 1;
+    const totalWaves = Math.max(1, (this.stageWaves || this.waves).length);
+    const waveNum = Math.max(0, Math.min(totalWaves - 1, waveNumber || 0));
+    const isLastWave = waveNum >= totalWaves - 1;
     if (isLastWave && spawnIndex === count - 1) {
       const boss = this.pickBossType();
       if (boss) return boss;
@@ -786,7 +895,7 @@ export class BrawlScene extends Phaser.Scene {
       (high, id) => Math.max(high, enemyProfile(id).tier),
       1
     );
-    const progress = totalWaves > 1 ? waveNumber / (totalWaves - 1) : 1;
+    const progress = totalWaves > 1 ? waveNum / (totalWaves - 1) : 1;
     const maxTier = 1 + progress * (topTier - 1);
     const unlocked = regular.filter((id) => enemyProfile(id).tier <= maxTier);
     const pool = unlocked.length > 0 ? unlocked : [regular[0]];
@@ -1124,6 +1233,7 @@ export class BrawlScene extends Phaser.Scene {
     this.updateThrows(time, delta);
     this.resolveAttacks(time);
     this.updatePickups();
+    this.updateWeapons(time, delta);
     this.updateShockwaves(time, delta);
   }
 
@@ -1181,6 +1291,27 @@ export class BrawlScene extends Phaser.Scene {
     }
     this.pickups = [];
     this.spawnStagePickups();
+    // Throwable weapons reset with the props: none carried over between runs.
+    for (const weapon of this.weapons || []) {
+      if (weapon.sprite && !weapon.sprite.isDestroyed) {
+        this.tweens.killTweensOf(weapon.sprite);
+        weapon.sprite.destroy();
+      }
+    }
+    this.weapons = [];
+    for (const weapon of this.flyingWeapons || []) {
+      if (weapon.sprite && !weapon.sprite.isDestroyed) {
+        this.tweens.killTweensOf(weapon.sprite);
+        weapon.sprite.destroy();
+      }
+    }
+    this.flyingWeapons = [];
+    if (this.heldWeapon && this.heldWeapon.sprite && !this.heldWeapon.sprite.isDestroyed) {
+      this.tweens.killTweensOf(this.heldWeapon.sprite);
+      this.heldWeapon.sprite.destroy();
+    }
+    this.heldWeapon = null;
+    if (this.player) this.player.heldWeapon = null;
     for (const entry of this.breakables || []) {
       entry.broken = false;
       entry.dropGiven = false;
@@ -1229,6 +1360,191 @@ export class BrawlScene extends Phaser.Scene {
     haptic('impact');
     this.cameras.main.shake(140, 0.008);
     this.dropFromProp(entry);
+    // Some wreckage is worth grabbing: a bottle or a crate to throw.
+    if (Math.random() < WEAPON.dropChance) {
+      const kind = WEAPON.kinds[Math.floor(Math.random() * WEAPON.kinds.length)];
+      this.spawnWeapon(kind, entry.item.x, entry.item.y);
+    }
+  }
+
+  /// Leave a throwable weapon on the lane where a prop broke: walking over it
+  /// picks it up, and punching throws it.
+  spawnWeapon(kind, x, y) {
+    ensureWeaponTextures(this);
+    const wx = Phaser.Math.Clamp(x, 70, STAGE_WIDTH - 70);
+    const wy = Phaser.Math.Clamp(y, LANE_MIN_Y + 8, LANE_MAX_Y - 8);
+    const sprite = this.add.image(wx, wy - 16, `weapon-${kind}`).setDepth(42);
+    this.tweens.add({
+      targets: sprite,
+      y: wy - 23,
+      duration: 560,
+      yoyo: true,
+      repeat: -1,
+      ease: 'Sine.easeInOut'
+    });
+    this.weapons.push({ kind, x: wx, y: wy, sprite });
+  }
+
+  /// Pick up a weapon the player walks over (only when not already holding one).
+  pickWeapon(weapon, index) {
+    this.weapons.splice(index, 1);
+    if (weapon.sprite && !weapon.sprite.isDestroyed) {
+      this.tweens.killTweensOf(weapon.sprite);
+      weapon.sprite.destroy();
+    }
+    const sprite = this.add.image(0, 0, `weapon-${weapon.kind}`).setDepth(45);
+    this.heldWeapon = { kind: weapon.kind, sprite };
+    if (this.player) this.player.heldWeapon = weapon.kind;
+    playSfx('click');
+    haptic('tick');
+  }
+
+  /// Called by the player when punching while holding a weapon: the weapon
+  /// flies off in the facing direction.
+  throwWeapon(player, kind) {
+    if (!kind) return;
+    const held = this.heldWeapon;
+    this.heldWeapon = null;
+    const sprite = held && held.sprite && !held.sprite.isDestroyed
+      ? held.sprite
+      : this.add.image(0, 0, `weapon-${kind}`).setDepth(45);
+    const dir = player.facing >= 0 ? 1 : -1;
+    const x = player.x + dir * 18;
+    const groundY = player.groundY;
+    sprite.setPosition(x, groundY - 58);
+    sprite.setAngle(0);
+    this.tweens.add({
+      targets: sprite,
+      angle: dir * 360,
+      duration: 520,
+      repeat: -1,
+      ease: 'Linear'
+    });
+    this.flyingWeapons.push({
+      kind,
+      dir,
+      x,
+      groundY,
+      travelled: 0,
+      sprite
+    });
+    playSfx('kick');
+    haptic('tick');
+  }
+
+  updateWeapons(time, delta) {
+    // A held weapon rides in the player's hand.
+    if (this.heldWeapon && this.player && !this.heldWeapon.sprite.isDestroyed) {
+      const p = this.player;
+      const scale = p.depthScale || 1;
+      this.heldWeapon.sprite.setPosition(
+        p.x - p.facing * 14 * scale,
+        p.y - 56 * scale
+      );
+      this.heldWeapon.sprite.setAlpha(p.state === 'dead' ? 0 : 1);
+    }
+
+    // Ground weapons are picked up by walking over them.
+    if (!this.heldWeapon && this.player && this.player.state !== 'dead') {
+      for (let i = (this.weapons || []).length - 1; i >= 0; i--) {
+        const weapon = this.weapons[i];
+        if (Math.abs(this.player.x - weapon.x) > 26) continue;
+        if (Math.abs(this.player.groundY - weapon.y) > 30) continue;
+        this.pickWeapon(weapon, i);
+        break;
+      }
+    }
+
+    // Flying weapons hurt the first enemy they touch, then shatter.
+    for (let i = (this.flyingWeapons || []).length - 1; i >= 0; i--) {
+      const w = this.flyingWeapons[i];
+      const step = WEAPON.flightSpeed * (delta / 1000);
+      w.x += w.dir * step;
+      w.travelled += step;
+      if (!w.sprite.isDestroyed) {
+        w.sprite.setX(w.x);
+        w.sprite.setY(w.groundY - 58);
+      }
+      let hit = null;
+      for (const enemy of this.enemies) {
+        if (!enemy || enemy.isDestroyed || enemy.state === 'dead') continue;
+        if (enemy.state === 'thrown' || enemy.state === 'grabbed') continue;
+        if (Math.abs(enemy.groundY - w.groundY) > DEPTH_TOLERANCE + 8) continue;
+        const reach = 28 * (enemy.depthScale || 1);
+        if (Math.abs(enemy.x - w.x) > reach) continue;
+        hit = enemy;
+        break;
+      }
+      if (hit) {
+        const result = hit.knockDown(
+          { damage: WEAPON.damage, knockback: WEAPON.knockback },
+          w.x - w.dir * 12,
+          time,
+          WEAPON.downMs
+        );
+        if (result.hit) {
+          const combo = this.registerCombo(time);
+          const bonus = this.comboBonus(combo);
+          const mul = (hit.profile && hit.profile.scoreMul) || 1;
+          const es = hit.depthScale || 1;
+          if (!result.ko) playSfx('hit');
+          this.spawnHit(hit.x, hit.y - 62 * es, true);
+          haptic('impact');
+          this.addScore(
+            Math.round(WEAPON.score * mul + (result.ko ? SCORE_KO * mul : 0) + bonus),
+            hit.x,
+            hit.y - 112 * es,
+            true
+          );
+          if (result.ko) this.onEnemyKO(hit);
+        }
+        this.shatterWeapon(w, i);
+        continue;
+      }
+      if (
+        w.travelled >= WEAPON.range ||
+        w.x < 52 ||
+        w.x > STAGE_WIDTH - 52
+      ) {
+        this.shatterWeapon(w, i);
+      }
+    }
+  }
+
+  /// A thrown weapon breaks apart in a burst of little pieces.
+  shatterWeapon(weapon, index) {
+    this.flyingWeapons.splice(index, 1);
+    if (weapon.sprite && !weapon.sprite.isDestroyed) {
+      this.tweens.killTweensOf(weapon.sprite);
+      weapon.sprite.destroy();
+    }
+    const colors =
+      weapon.kind === 'crate'
+        ? [0xa16207, 0x713f12, 0xd97706]
+        : [0x16a34a, 0x86efac, 0xd1fae5];
+    for (let i = 0; i < 8; i++) {
+      const bit = this.add
+        .rectangle(
+          weapon.x + Phaser.Math.Between(-8, 8),
+          weapon.groundY - 56 + Phaser.Math.Between(-8, 8),
+          Phaser.Math.Between(4, 7),
+          Phaser.Math.Between(4, 7),
+          colors[i % colors.length],
+          1
+        )
+        .setDepth(44);
+      this.tweens.add({
+        targets: bit,
+        x: bit.x + Phaser.Math.Between(-60, 60),
+        y: bit.y + Phaser.Math.Between(30, 80),
+        angle: Phaser.Math.Between(-240, 240),
+        alpha: 0,
+        duration: Phaser.Math.Between(300, 480),
+        ease: 'Quad.easeOut',
+        onComplete: () => bit.destroy()
+      });
+    }
+    playSfx('hit');
   }
 
   /// What a smashed prop leaves behind: its chosen fixed pickup (medkit or
@@ -1316,17 +1632,18 @@ export class BrawlScene extends Phaser.Scene {
     this.pickups.push({ kind, x, y, sprite });
   }
 
-  /// Spawn the roast chickens the stage editor placed along the street: each
-  /// one bobs on the lane and heals the player who walks over it.
+  /// Spawn the pickups the stage editor placed along the street: each one
+  /// bobs on the lane and is collected by walking over it.
   spawnStagePickups() {
     const list = (this.stage && this.stage.pickups) || [];
     if (list.length === 0) return;
     ensurePickupTextures(this);
     for (const item of list) {
-      if (!item || item.kind !== 'chicken') continue;
+      if (!item) continue;
+      const kind = normalizePickupKind(item.kind);
       const x = Phaser.Math.Clamp(item.x, 70, STAGE_WIDTH - 70);
       const y = Phaser.Math.Clamp(item.y, LANE_MIN_Y + 8, LANE_MAX_Y - 8);
-      const sprite = this.add.image(x, y - 18, 'pickup-chicken').setDepth(42);
+      const sprite = this.add.image(x, y - 18, `pickup-${kind}`).setDepth(42);
       this.tweens.add({
         targets: sprite,
         y: y - 26,
@@ -1335,7 +1652,7 @@ export class BrawlScene extends Phaser.Scene {
         repeat: -1,
         ease: 'Sine.easeInOut'
       });
-      this.pickups.push({ kind: 'chicken', x, y, sprite });
+      this.pickups.push({ kind, x, y, sprite });
     }
   }
 
@@ -1422,6 +1739,8 @@ export class BrawlScene extends Phaser.Scene {
   registerCombo(time) {
     this.combo += 1;
     this.comboExpireAt = time + COMBO.windowMs;
+    // The longest chain of the run is kept even after the live counter fades.
+    if (this.combo > this.bestCombo) this.bestCombo = this.combo;
     return this.combo;
   }
 
@@ -1506,6 +1825,14 @@ export class BrawlScene extends Phaser.Scene {
             : playerAttack.def;
         const result = enemy.takeHit(hitDef, this.player);
         if (!result.hit) continue;
+
+        // Landed blows fill the special meter; a full meter wins a stock back.
+        if (this.player.addSpecialCharge()) {
+          playSfx('specialReady');
+          haptic('tick');
+          this.popupText(this.player.x, this.player.y - 104, 'SPECIAL +1', '#fde047');
+        }
+        this.emitHud();
 
         const heavy =
           this.player.state === 'special' ||

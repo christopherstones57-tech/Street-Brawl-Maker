@@ -39,6 +39,19 @@ export const DLC_FORMAT = 'street-brawl-maker-dlc';
 export const DLC_FILE_VERSION = 1;
 
 let highScore = 0;
+let bestCombo = 0;
+let playerFighter = 'player';
+// Personal bests kept for the RECORDS screen, each with the time it was set.
+let runRecords = {
+  highScoreAt: 0,
+  bestComboAt: 0,
+  clearTimeMs: 0,
+  clearTimeAt: 0,
+  enemies: 0,
+  enemiesAt: 0,
+  props: 0,
+  propsAt: 0
+};
 let difficulty = 'medium';
 let autoSaveEnabled = false;
 let slotsState = null;
@@ -230,7 +243,10 @@ export function serializeProject() {
       sfxVolume: getSfxVolume(),
       musicEnabled: musicEnabled(),
       difficulty,
-      highScore
+      highScore,
+      bestCombo,
+      playerFighter: getPlayerFighter(),
+      records: { ...runRecords }
     }
   };
 }
@@ -407,6 +423,29 @@ export function applyProject(data) {
   if (settings.highScore !== undefined) {
     highScore = Number.isFinite(savedHigh) ? Math.max(0, Math.floor(savedHigh)) : 0;
   }
+  const savedCombo = Number(settings.bestCombo);
+  if (settings.bestCombo !== undefined) {
+    bestCombo = Number.isFinite(savedCombo) ? Math.max(0, Math.floor(savedCombo)) : 0;
+  }
+  const savedFighter = typeof settings.playerFighter === 'string' ? settings.playerFighter : '';
+  playerFighter =
+    savedFighter && characterStore.get(savedFighter) ? savedFighter : 'player';
+  const savedRecords =
+    settings.records && typeof settings.records === 'object' ? settings.records : {};
+  const recNum = (value) => {
+    const n = Number(value);
+    return Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0;
+  };
+  runRecords = {
+    highScoreAt: recNum(savedRecords.highScoreAt),
+    bestComboAt: recNum(savedRecords.bestComboAt),
+    clearTimeMs: recNum(savedRecords.clearTimeMs),
+    clearTimeAt: recNum(savedRecords.clearTimeAt),
+    enemies: recNum(savedRecords.enemies),
+    enemiesAt: recNum(savedRecords.enemiesAt),
+    props: recNum(savedRecords.props),
+    propsAt: recNum(savedRecords.propsAt)
+  };
   return { ok: true };
 }
 
@@ -536,6 +575,18 @@ function resetLiveProject() {
   propStore.init(buildBuiltinProps());
   stageStore.reset();
   highScore = 0;
+  bestCombo = 0;
+  playerFighter = 'player';
+  runRecords = {
+    highScoreAt: 0,
+    bestComboAt: 0,
+    clearTimeMs: 0,
+    clearTimeAt: 0,
+    enemies: 0,
+    enemiesAt: 0,
+    props: 0,
+    propsAt: 0
+  };
   difficulty = 'medium';
 }
 
@@ -747,10 +798,106 @@ export function submitScore(score) {
   const value = Math.max(0, Math.floor(Number(score) || 0));
   if (value > highScore) {
     highScore = value;
+    runRecords.highScoreAt = Date.now();
     saveProject();
     return { highScore, isNewBest: true };
   }
   return { highScore, isNewBest: false };
+}
+
+/// The character the player fights as in Play mode, falling back to Rex when
+/// the chosen fighter has been deleted from the cast.
+export function getPlayerFighter() {
+  return characterStore.get(playerFighter) ? playerFighter : 'player';
+}
+
+/// Pick the character to fight as in Play mode and save it with the project.
+export function setPlayerFighter(id) {
+  if (typeof id !== 'string' || !characterStore.get(id)) return false;
+  if (playerFighter === id) return true;
+  playerFighter = id;
+  saveProject();
+  return true;
+}
+
+/// The longest hit chain ever recorded in this project.
+export function getBestCombo() {
+  return bestCombo;
+}
+
+/// Record a finished run's longest hit chain. Returns the current best and
+/// whether this run set a new one; a new best is saved to the device right away.
+export function submitBestCombo(combo) {
+  const value = Math.max(0, Math.floor(Number(combo) || 0));
+  if (value > bestCombo) {
+    bestCombo = value;
+    runRecords.bestComboAt = Date.now();
+    saveProject();
+    return { bestCombo, isNewBest: true };
+  }
+  return { bestCombo, isNewBest: false };
+}
+
+/// Record a finished run's other personal bests: fastest clear (only on a win)
+/// and the most enemies defeated or props smashed in a single run.
+export function submitRunRecords(run) {
+  const r = run && typeof run === 'object' ? run : {};
+  const now = Date.now();
+  let changed = false;
+  const timeMs = Math.max(0, Math.floor(Number(r.timeMs) || 0));
+  if (r.won && timeMs > 0 && (runRecords.clearTimeMs === 0 || timeMs < runRecords.clearTimeMs)) {
+    runRecords.clearTimeMs = timeMs;
+    runRecords.clearTimeAt = now;
+    changed = true;
+  }
+  const enemies = Math.max(0, Math.floor(Number(r.enemies) || 0));
+  if (enemies > runRecords.enemies) {
+    runRecords.enemies = enemies;
+    runRecords.enemiesAt = now;
+    changed = true;
+  }
+  const props = Math.max(0, Math.floor(Number(r.props) || 0));
+  if (props > runRecords.props) {
+    runRecords.props = props;
+    runRecords.propsAt = now;
+    changed = true;
+  }
+  if (changed) saveProject();
+  return { ...runRecords };
+}
+
+/// The active project's personal bests, each with when it was set.
+export function getRecords() {
+  return {
+    highScore,
+    highScoreAt: runRecords.highScoreAt,
+    bestCombo,
+    bestComboAt: runRecords.bestComboAt,
+    clearTimeMs: runRecords.clearTimeMs,
+    clearTimeAt: runRecords.clearTimeAt,
+    enemies: runRecords.enemies,
+    enemiesAt: runRecords.enemiesAt,
+    props: runRecords.props,
+    propsAt: runRecords.propsAt
+  };
+}
+
+/// Wipe every personal best for the active project.
+export function resetRecords() {
+  highScore = 0;
+  bestCombo = 0;
+  runRecords = {
+    highScoreAt: 0,
+    bestComboAt: 0,
+    clearTimeMs: 0,
+    clearTimeAt: 0,
+    enemies: 0,
+    enemiesAt: 0,
+    props: 0,
+    propsAt: 0
+  };
+  saveProject();
+  return getRecords();
 }
 
 /// Download the current project as a JSON file.

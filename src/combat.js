@@ -33,6 +33,13 @@ export const PLAYER = {
   bodyHeight: 22
 };
 
+// Special refills: every blow the player lands fills a little of the special
+// meter, and a full meter grants one special stock back (up to the maximum).
+export const SPECIAL_METER = {
+  chargePerHit: 0.1,
+  maxCharge: 1
+};
+
 export const ENEMY = {
   maxHealth: 42,
   speed: 96,
@@ -157,6 +164,21 @@ export const BREAKABLE = {
   starScore: 300
 };
 
+// Throwable street weapons: breakable props sometimes leave a glass bottle or
+// a street crate behind. Walking over one picks it up and punching throws it
+// in the facing direction; it hurts and knocks down the first enemy it hits,
+// then shatters.
+export const WEAPON = {
+  dropChance: 0.3,
+  kinds: ['bottle', 'crate'],
+  flightSpeed: 540,
+  range: 280,
+  damage: 22,
+  knockback: 210,
+  downMs: 900,
+  score: 150
+};
+
 // What a breakable prop leaves behind when it breaks: Random keeps the usual
 // drop odds, Nothing leaves nothing, and a fixed pickup (medkit or star) drops
 // that one item every time.
@@ -164,6 +186,14 @@ export const PROP_DROPS = ['random', 'nothing', 'medkit', 'star'];
 
 export function normalizePropDrop(value) {
   return PROP_DROPS.includes(value) ? value : 'random';
+}
+
+// Collectibles that can be placed on the street in the stage editor: a roast
+// chicken or a medkit that restore health, or a star worth bonus score.
+export const PICKUP_KINDS = ['chicken', 'medkit', 'star'];
+
+export function normalizePickupKind(value) {
+  return PICKUP_KINDS.includes(value) ? value : 'chicken';
 }
 
 // Boss special attacks: every so often a boss winds up with a flashing

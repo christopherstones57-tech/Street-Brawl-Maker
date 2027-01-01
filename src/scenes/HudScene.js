@@ -15,6 +15,7 @@ import {
 } from '../audio/music.js';
 import { playSfx, getSfxVolume, setSfxVolume } from '../audio/sfx.js';
 import { saveProject, getHighScore } from '../project/projectStore.js';
+import { characterStore } from '../characters/characterStore.js';
 import { createWeatherFx } from '../stage/weatherFx.js';
 import { stageStore } from '../stage/stageStore.js';
 import { haptic } from '../haptics.js';
@@ -243,6 +244,7 @@ export class HudScene extends Phaser.Scene {
       stroke: '#05070d',
       strokeThickness: 3
     });
+    this.fighterNameText = name;
     this.root.add(name);
 
     const hpX = 14;
@@ -280,6 +282,18 @@ export class HudScene extends Phaser.Scene {
       this.pips.push(icon);
       this.root.add([slot, icon]);
     }
+
+    // Special meter: fills with landed hits until the next special comes back.
+    const meterW = 54;
+    const meterX = hpX + 9 + 3 * 21 - 2;
+    const meterBack = this.add
+      .rectangle(meterX + meterW / 2, 54, meterW, 10, 0x0b1220, 1)
+      .setStrokeStyle(1, 0x334155, 1);
+    this.specialMeterMaxW = meterW - 2;
+    this.specialMeterFill = this.add
+      .rectangle(meterX + 1, 54, 0, 7, 0x38bdf8, 1)
+      .setOrigin(0, 0.5);
+    this.root.add([meterBack, this.specialMeterFill]);
 
     this.scoreText = this.makeText(width - 56, 6, 'SCORE 000000', {
       fontStyle: 'bold',
@@ -764,6 +778,11 @@ export class HudScene extends Phaser.Scene {
     const p = b.player;
 
     const ratio = Phaser.Math.Clamp(p.health / p.maxHealth, 0, 1);
+    if (this.fighterNameText) {
+      const char = characterStore.get(p.kind);
+      const label = char && char.name ? char.name : 'REX';
+      this.fighterNameText.setText(label.toUpperCase().slice(0, 12));
+    }
     this.hpFill.displayWidth = Math.max(1, this.hpMaxW * ratio);
     const color = ratio > 0.5 ? 0x22c55e : ratio > 0.25 ? 0xf59e0b : 0xef4444;
     this.hpFill.setFillStyle(color, 1);
@@ -779,6 +798,15 @@ export class HudScene extends Phaser.Scene {
       icon.setTint(on ? 0xfde047 : 0x475569);
       icon.setAlpha(on ? 1 : 0.55);
     });
+
+    if (this.specialMeterFill) {
+      const charging = p.specials < p.maxSpecials;
+      const ratio = charging
+        ? Phaser.Math.Clamp(p.specialCharge || 0, 0, 1)
+        : 0;
+      this.specialMeterFill.setVisible(ratio > 0);
+      this.specialMeterFill.displayWidth = Math.max(1, this.specialMeterMaxW * ratio);
+    }
 
     if (this.buttons.special) {
       const on = p.specials > 0;

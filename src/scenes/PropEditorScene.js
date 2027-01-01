@@ -144,6 +144,7 @@ export class PropEditorScene extends Phaser.Scene {
     this.stopInteraction();
     haptic('tick');
     saveProject();
+    this.registry.set('waveTest', null);
     this.scene.start('Brawl');
   }
 
