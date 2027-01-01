@@ -3003,7 +3003,7 @@ export class EditorScene extends Phaser.Scene {
 
   onScenePointerDown(pointer) {
     if (this.leaving) return;
-    if (this.rosterOpen || this.sheetPending) return;
+    if (this.rosterOpen || this.sheetPending || this.cryPickerOpen) return;
 
     if (this.mode === 'pixels') {
       if (this.arrangeMode) return;
@@ -3034,7 +3034,7 @@ export class EditorScene extends Phaser.Scene {
 
   onScenePointerMove(pointer) {
     if (this.leaving) return;
-    if (this.rosterOpen || this.sheetPending) return;
+    if (this.rosterOpen || this.sheetPending || this.cryPickerOpen) return;
 
     if (
       this.activeSlider !== null &&
