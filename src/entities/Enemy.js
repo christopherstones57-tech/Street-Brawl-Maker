@@ -217,6 +217,7 @@ export class Enemy extends Fighter {
       this.stateTime = 0;
       this.setAngle(0);
       this.setVelocityX(0);
+      this.y = this.groundY;
       if (this.body) this.body.enable = false;
       return { hit: true, ko: true };
     }
@@ -974,18 +975,16 @@ export class Enemy extends Fighter {
       this.stateTime = 0;
       this.setAngle(0);
       this.setVelocityX(0);
+      this.y = this.groundY;
       if (this.body) this.body.enable = false;
       return { hit: true, ko: true };
     }
 
-    // Survivors only stagger a few pixels from a blow rather than sliding
-    // across the street.
+    // Survivors only flinch a hair from a blow instead of sliding.
     const dir = attacker.x <= this.x ? 1 : -1;
     if (this.body && this.body.enable) {
       this.body.allowGravity = false;
-      this.setVelocityX(
-        def.knockback > 0 ? dir * def.knockback * 0.35 * (this.isBoss ? 0.72 : 1) : 0
-      );
+      this.setVelocityX(def.knockback > 0 ? dir * 70 * (this.isBoss ? 0.72 : 1) : 0);
     }
 
     this.state = 'hurt';

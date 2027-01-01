@@ -161,8 +161,49 @@ export function playSfx(name) {
   }
 }
 
+// Knock-out cries are real speech: the device's own voice shouts one of
+// three interjections ("aargh", "ooh", "uff"), pitched and paced by the cry
+// style chosen for the character in the editor. If speech is not available
+// the synthesised cries below are played instead.
+const KO_INTERJECTIONS = ['Aargh!', 'Ooh!', 'Uff!'];
+const KO_CRY_STYLES = {
+  default: { pitch: 1, rate: 1 },
+  gruff: { pitch: 0.35, rate: 0.85 },
+  high: { pitch: 1.8, rate: 1.15 },
+  raspy: { pitch: 0.7, rate: 0.7 }
+};
+
+function speakKoCry(style) {
+  try {
+    const synth = typeof window !== 'undefined' ? window.speechSynthesis : null;
+    if (!synth || typeof SpeechSynthesisUtterance === 'undefined') return false;
+    const voiceCfg = KO_CRY_STYLES[style] || KO_CRY_STYLES.default;
+    const utterance = new SpeechSynthesisUtterance(
+      KO_INTERJECTIONS[Math.floor(Math.random() * KO_INTERJECTIONS.length)]
+    );
+    utterance.pitch = voiceCfg.pitch;
+    utterance.rate = voiceCfg.rate * (0.92 + Math.random() * 0.2);
+    utterance.volume = Math.max(0, Math.min(1, sfxVolume));
+    const voices = typeof synth.getVoices === 'function' ? synth.getVoices() : [];
+    const english = (voices || []).find((v) => /^en/i.test(v && v.lang ? v.lang : ''));
+    if (english) {
+      utterance.voice = english;
+      utterance.lang = english.lang;
+    } else {
+      utterance.lang = 'en-US';
+    }
+    // Drop whatever is still being shouted so cries never pile up.
+    if (synth.speaking || synth.pending) synth.cancel();
+    synth.speak(utterance);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function playKoCry(style = 'default') {
   if (style === 'silent') return true;
+  if (speakKoCry(style)) return true;
   const sound =
     style === 'gruff'
       ? 'cryGruff'
