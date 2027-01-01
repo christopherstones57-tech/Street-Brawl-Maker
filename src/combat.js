@@ -265,12 +265,13 @@ export function difficultyDef(id) {
 }
 
 // Throw move: punching an adjacent enemy grabs it, punching again throws it
-// forward as a flying body that knocks down and hurts enemies in its path.
+// forward a short way — about two enemies away from the player — then it
+// lands and goes down itself, passing straight past any other enemies.
 export const THROW = {
   grabMs: 1500,
   grabRangeX: 48,
-  flightMs: 470,
-  speed: 430,
+  flightMs: 460,
+  speed: 240,
   damage: 18,
   selfDamage: 14,
   knockback: 230,

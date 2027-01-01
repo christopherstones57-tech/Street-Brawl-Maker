@@ -1387,48 +1387,13 @@ export class BrawlScene extends Phaser.Scene {
     return Math.min(COMBO.maxPowerMul, 1 + (combo - 1) * COMBO.powerStep);
   }
 
-  /// Flying thrown enemies: they pass through the lane damaging and knocking
-  /// down any enemy in their path, then land and go down themselves.
+  /// Flying thrown enemies: they sail a short way and then land, going down
+  /// themselves. They pass straight past other enemies without knocking them
+  /// over.
   updateThrows(time) {
     for (const enemy of this.enemies) {
       if (!enemy || enemy.isDestroyed || enemy.state !== 'thrown') continue;
-      for (const other of this.enemies) {
-        if (!other || other === enemy || other.isDestroyed) continue;
-        if (
-          other.state === 'dead' ||
-          other.state === 'thrown' ||
-          other.state === 'grabbed'
-        ) {
-          continue;
-        }
-        if (enemy.throwHitSet.has(other)) continue;
-        if (Math.abs(other.groundY - enemy.groundY) > DEPTH_TOLERANCE + 8) continue;
-        const reach = 26 * (enemy.depthScale || 1) + 15 * (other.depthScale || 1);
-        if (Math.abs(other.x - enemy.x) > reach) continue;
-        enemy.throwHitSet.add(other);
-        const result = other.knockDown(
-          { damage: THROW.damage, knockback: THROW.knockback },
-          enemy.x - enemy.throwDir * 12,
-          time,
-          THROW.downMs
-        );
-        if (!result.hit) continue;
-        const combo = this.registerCombo(time);
-        const bonus = this.comboBonus(combo);
-        const mul = (other.profile && other.profile.scoreMul) || 1;
-        const es = other.depthScale || 1;
-        if (!result.ko) playSfx('hit');
-        this.spawnHit(other.x, other.y - 62 * es, true);
-        haptic('impact');
-        this.addScore(
-          Math.round(THROW.score * mul + (result.ko ? SCORE_KO * mul : 0) + bonus),
-          other.x,
-          other.y - 112 * es,
-          true
-        );
-        if (result.ko) this.onEnemyKO(other);
-      }
-      if (enemy.state === 'thrown' && enemy.stateTime >= THROW.flightMs) {
+      if (enemy.stateTime >= THROW.flightMs) {
         this.finishThrow(enemy, time);
       }
     }
