@@ -41,6 +41,10 @@ export const DLC_FILE_VERSION = 1;
 let highScore = 0;
 let bestCombo = 0;
 let playerFighter = 'player';
+// True while running an exported standalone game: its baked project is loaded
+// on start and nothing is written to the device, so playing an export never
+// touches the editor app's own saved project on the same PC.
+let standaloneMode = false;
 // Personal bests kept for the RECORDS screen, each with the time it was set.
 let runRecords = {
   highScoreAt: 0,
@@ -728,6 +732,7 @@ export function deleteProjectSlot(id) {
 
 /// Save the live project to this device, in the active slot.
 export function saveProject() {
+  if (standaloneMode) return true;
   try {
     const state = ensureSlots();
     const slot = state.slots.find((s) => s.id === state.active) || state.slots[0];
@@ -738,6 +743,16 @@ export function saveProject() {
   } catch {
     return false;
   }
+}
+
+/// Switch the stores into exported-game mode (or back for the editor app).
+export function setStandaloneMode(value) {
+  standaloneMode = Boolean(value);
+}
+
+/// True while this copy is an exported standalone game.
+export function isStandaloneMode() {
+  return standaloneMode;
 }
 
 /// Load the active slot's project from this device, if it has been saved.

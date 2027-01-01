@@ -36,9 +36,10 @@ import {
 import { WEATHER_ORDER, weatherDef, drawWeather } from '../stage/weatherFx.js';
 import { layerFrameCanvas, isAnimatedLayerImage, importLayerImageFile } from '../stage/layerImages.js';
 import { buildPropData } from '../props/imageImport.js';
-import { saveProject } from '../project/projectStore.js';
+import { saveProject, serializeProject } from '../project/projectStore.js';
 import { playSfx } from '../audio/sfx.js';
 import { haptic } from '../haptics.js';
+import { isDesktopApp, invokeDesktop } from '../desktop/desktop.js';
 
 const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
 
@@ -128,6 +129,14 @@ export class StageEditorScene extends Phaser.Scene {
     this.registry.set('waveTest', null);
     this.destroyed = false;
     this.root = null;
+    this.exportModal = null;
+    this.exportOpen = false;
+    this.exportBusy = false;
+    this.exportName = this.exportName || 'My Street Brawl';
+    this.exportProgress = 0;
+    this.exportStatus = '';
+    this.exportError = '';
+    this.exportInput = null;
     this.panelContent = null;
     this.viewCanvas = null;
     this.overviewCanvas = null;
@@ -167,10 +176,13 @@ export class StageEditorScene extends Phaser.Scene {
 
   cleanup() {
     this.destroyed = true;
+    this.closeExportInput();
     if (this.importInput && this.importInput.parentNode) {
       this.importInput.parentNode.removeChild(this.importInput);
     }
     this.importInput = null;
+    this.exportOpen = false;
+    this.exportBusy = false;
     this.input.off('pointerdown', this.onScenePointerDown, this);
     this.input.off('pointermove', this.onScenePointerMove, this);
     this.input.off('pointerup', this.onScenePointerUp, this);
@@ -188,6 +200,10 @@ export class StageEditorScene extends Phaser.Scene {
   }
 
   onEscape() {
+    if (this.exportOpen) {
+      if (!this.exportBusy) this.closeExportDialog();
+      return;
+    }
     if (this.tool !== 'move') {
       this.tool = 'move';
       this.rebuildPanel();
@@ -219,6 +235,282 @@ export class StageEditorScene extends Phaser.Scene {
     this.registry.set('waveTest', { waveId: wave.id });
     this.registry.set('stagePlaytest', true);
     this.scene.start('Brawl');
+  }
+
+  // --------------------------------------------------- Windows EXE export
+
+  /// Open the EXPORT WINDOWS EXE dialog: name the game and pack this project
+  /// into a standalone Windows executable (built by the desktop app itself).
+  openExportDialog() {
+    if (!isDesktopApp() || this.exportBusy) return;
+    haptic('tick');
+    this.exportOpen = true;
+    this.exportProgress = 0;
+    this.exportStatus = '';
+    this.exportError = '';
+    this.buildExportDialog();
+  }
+
+  closeExportDialog() {
+    if (this.exportBusy || !this.exportOpen) return;
+    haptic('tick');
+    this.exportOpen = false;
+    this.closeExportInput();
+    if (this.exportModal) {
+      this.exportModal.removeAll(true);
+      this.exportModal.destroy();
+      this.exportModal = null;
+    }
+  }
+
+  closeExportInput() {
+    if (this.exportInput && this.exportInput.parentNode) {
+      this.exportInput.parentNode.removeChild(this.exportInput);
+    }
+    this.exportInput = null;
+  }
+
+  /// A native text field laid over the canvas for the exported game's name.
+  openExportInput(x, y, w, h, value) {
+    this.closeExportInput();
+    const canvas = this.game.canvas;
+    const rect = canvas.getBoundingClientRect();
+    const sx = rect.width / Math.max(1, this.scale.width);
+    const sy = rect.height / Math.max(1, this.scale.height);
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.maxLength = 48;
+    input.value = value || '';
+    input.placeholder = 'My Street Brawl';
+    input.style.position = 'fixed';
+    input.style.left = `${Math.round(rect.left + x * sx)}px`;
+    input.style.top = `${Math.round(rect.top + y * sy)}px`;
+    input.style.width = `${Math.round(w * sx)}px`;
+    input.style.height = `${Math.round(h * sy)}px`;
+    input.style.zIndex = '9999';
+    input.style.background = '#0b1320';
+    input.style.color = '#fde68a';
+    input.style.border = '2px solid #f2c14e';
+    input.style.borderRadius = '6px';
+    input.style.textAlign = 'center';
+    input.style.fontWeight = 'bold';
+    input.style.fontSize = `${Math.round(13 * sy)}px`;
+    input.style.outline = 'none';
+    input.style.boxSizing = 'border-box';
+    document.body.appendChild(input);
+    this.exportInput = input;
+    input.addEventListener('input', () => {
+      this.exportName = input.value;
+    });
+    input.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' && !this.exportBusy) {
+        ev.preventDefault();
+        this.runExport();
+      }
+    });
+  }
+
+  buildExportDialog() {
+    this.closeExportInput();
+    if (this.exportModal) {
+      this.exportModal.removeAll(true);
+      this.exportModal.destroy();
+      this.exportModal = null;
+    }
+    if (!this.exportOpen) return;
+    const w = this.scale.width;
+    const h = this.scale.height;
+    const modal = this.add.container(0, 0).setDepth(50);
+    this.exportModal = modal;
+
+    const dim = this.add.rectangle(w / 2, h / 2, w, h, 0x050912, 0.84);
+    dim.setInteractive(
+      new Phaser.Geom.Rectangle(0, 0, w, h),
+      Phaser.Geom.Rectangle.Contains
+    );
+    dim.on('pointerdown', () => {});
+    modal.add(dim);
+
+    const panelW = Math.min(w - 30, 440);
+    const panelH = Math.min(h - 30, 286);
+    const px = Math.round((w - panelW) / 2);
+    const py = Math.round((h - panelH) / 2);
+    modal.add(
+      this.add
+        .rectangle(px + panelW / 2, py + panelH / 2, panelW, panelH, COL.panel, 1)
+        .setStrokeStyle(2, COL.gold, 1)
+    );
+    modal.add(
+      this.makeText(w / 2, py + 24, 'EXPORT WINDOWS EXE', {
+        fontStyle: 'bold',
+        fontSize: '15px',
+        color: '#fde68a'
+      }).setOrigin(0.5)
+    );
+    modal.add(
+      this.makeText(
+        w / 2,
+        py + 48,
+        'Packs this project into a standalone Windows game that starts\nstraight in the brawl and runs completely offline.',
+        {
+          fontSize: '10px',
+          color: '#94a3b8',
+          align: 'center',
+          lineSpacing: 3
+        }
+      ).setOrigin(0.5)
+    );
+
+    modal.add(
+      this.makeText(px + 18, py + 82, 'GAME NAME', {
+        fontStyle: 'bold',
+        fontSize: '9px',
+        color: '#fde68a'
+      }).setOrigin(0, 0.5)
+    );
+    const fieldX = px + 18;
+    const fieldY = py + 92;
+    const fieldW = panelW - 36;
+    const fieldH = 34;
+    modal.add(
+      this.add
+        .rectangle(fieldX + fieldW / 2, fieldY + fieldH / 2, fieldW, fieldH, 0x0b1320, 1)
+        .setStrokeStyle(1, this.exportBusy ? COL.border : COL.gold, 1)
+    );
+
+    // Progress bar and status line.
+    const barX = px + 18;
+    const barY = py + 146;
+    const barW = panelW - 36;
+    const showBar = this.exportBusy || this.exportProgress > 0;
+    if (showBar) {
+      modal.add(
+        this.add
+          .rectangle(barX + barW / 2, barY + 5, barW, 12, 0x1f2937, 1)
+          .setStrokeStyle(1, COL.border, 1)
+      );
+      const fillW = Math.max(0, Math.min(1, this.exportProgress)) * (barW - 2);
+      if (fillW > 0.5) {
+        const fill = this.add
+          .rectangle(barX + 1, barY + 5, fillW, 8, COL.greenStroke, 1)
+          .setOrigin(0, 0.5);
+        modal.add(fill);
+      }
+    }
+    if (this.exportStatus) {
+      modal.add(
+        this.makeText(w / 2, barY + 26, this.exportStatus, {
+          fontStyle: 'bold',
+          fontSize: '9px',
+          color: '#cbd5e1',
+          align: 'center',
+          wordWrap: { width: panelW - 30 }
+        }).setOrigin(0.5)
+      );
+    }
+    if (this.exportError) {
+      modal.add(
+        this.makeText(w / 2, barY + 26, this.exportError, {
+          fontStyle: 'bold',
+          fontSize: '10px',
+          color: '#fecdd3',
+          align: 'center',
+          wordWrap: { width: panelW - 30 }
+        }).setOrigin(0.5)
+      );
+    }
+
+    const btnW = Math.floor((panelW - 36 - 10) / 2);
+    const btnY = py + panelH - 48;
+    this.addButton(
+      px + 18,
+      btnY,
+      btnW,
+      36,
+      this.exportBusy ? 'EXPORTING...' : 'EXPORT GAME',
+      () => this.runExport(),
+      10,
+      modal,
+      { fill: COL.green, stroke: COL.greenStroke, text: '#dcfce7' }
+    );
+    this.addButton(
+      px + 18 + btnW + 10,
+      btnY,
+      btnW,
+      36,
+      'CLOSE',
+      () => this.closeExportDialog(),
+      10,
+      modal,
+      { stroke: COL.borderLight, text: '#cbd5e1' }
+    );
+
+    if (!this.exportBusy) {
+      this.openExportInput(fieldX + 6, fieldY + 4, fieldW - 12, fieldH - 8, this.exportName);
+    }
+  }
+
+  /// Run the export: pack the live project, write it, and copy the desktop
+  /// executable beside it so the exported game runs offline on its own.
+  async runExport() {
+    if (this.exportBusy) return;
+    const name = String(this.exportName || '').trim();
+    if (!name) {
+      this.exportError = 'Type a name for the exported game.';
+      this.exportStatus = '';
+      this.buildExportDialog();
+      return;
+    }
+    if (!isDesktopApp()) {
+      this.exportError = 'Exporting works only in the Windows desktop app.';
+      this.exportStatus = '';
+      this.buildExportDialog();
+      return;
+    }
+    this.exportBusy = true;
+    this.exportError = '';
+    this.exportStatus = 'Packing the project...';
+    this.exportProgress = 0.1;
+    haptic('tick');
+    this.buildExportDialog();
+    try {
+      saveProject();
+      const project = serializeProject();
+      const doc = JSON.stringify({
+        format: 'street-brawl-maker-export',
+        version: 1,
+        name,
+        project
+      });
+      const dir = await invokeDesktop('export_game_prepare', { name });
+      if (this.destroyed) return;
+      this.exportProgress = 0.4;
+      this.exportStatus = 'Writing the game data...';
+      this.buildExportDialog();
+      await invokeDesktop('export_game_write_data', { dir, data: doc });
+      if (this.destroyed) return;
+      this.exportProgress = 0.7;
+      this.exportStatus = 'Copying the game executable...';
+      this.buildExportDialog();
+      const exePath = await invokeDesktop('export_game_finish', { dir, name });
+      if (this.destroyed) return;
+      this.exportBusy = false;
+      this.exportProgress = 1;
+      this.exportStatus = `Exported to ${exePath}`;
+      playSfx('special');
+      haptic('impact');
+      this.buildExportDialog();
+    } catch (err) {
+      if (this.destroyed) return;
+      this.exportBusy = false;
+      this.exportProgress = 0;
+      this.exportStatus = '';
+      this.exportError = String(
+        err && err.message ? err.message : err || 'The export failed.'
+      );
+      haptic('tick');
+      this.buildExportDialog();
+    }
   }
 
   // ---------------------------------------------------------------- helpers
@@ -272,6 +564,11 @@ export class StageEditorScene extends Phaser.Scene {
   }
 
   destroyUI() {
+    if (this.exportModal) {
+      this.exportModal.removeAll(true);
+      this.exportModal.destroy();
+      this.exportModal = null;
+    }
     if (this.panelContent) {
       this.panelContent.removeAll(true);
       this.panelContent.destroy();
@@ -475,7 +772,7 @@ export class StageEditorScene extends Phaser.Scene {
     back.rect.setStrokeStyle(2, COL.gold, 0.9);
     back.text.setColor('#fde68a');
 
-    if (w >= 360) {
+    if (w >= 360 && (!isDesktopApp() || w >= 560)) {
       this.makeText(66, topH / 2, w >= 480 ? 'STAGE EDITOR' : 'STAGE', {
         fontStyle: 'bold',
         fontSize: '12px',
@@ -501,8 +798,24 @@ export class StageEditorScene extends Phaser.Scene {
     // Clear the whole level (everything but the road) and undo the last edit.
     const clearW = 78;
     const undoW = 52;
+    const exportW = isDesktopApp() ? 84 : 0;
     const clearX = playX - 6 - clearW;
     const undoX = clearX - 4 - undoW;
+    const exportX = undoX - 4 - exportW;
+    if (exportW > 0) {
+      const exportBtn = this.addButton(
+        exportX,
+        6,
+        exportW,
+        32,
+        'EXPORT EXE',
+        () => this.openExportDialog(),
+        8
+      );
+      exportBtn.rect.setFillStyle(COL.orange, 0.55);
+      exportBtn.rect.setStrokeStyle(2, COL.orange, 1);
+      exportBtn.text.setColor('#ffedd5');
+    }
     const clearBtn = this.addButton(
       clearX,
       6,
@@ -521,7 +834,7 @@ export class StageEditorScene extends Phaser.Scene {
     if (w >= 720) {
       const stage = stageStore.stage;
       const info = this.makeText(
-        undoX - 10,
+        exportW > 0 ? exportX - 8 : undoX - 10,
         topH / 2,
         `${stage.weather.toUpperCase()} | ${stage.layers.length} LAYERS | ${stage.props.length} PROPS | ${stage.waves.length} WAVES`,
         { fontStyle: 'bold', fontSize: '10px', color: '#94a3b8' }
@@ -2497,6 +2810,7 @@ export class StageEditorScene extends Phaser.Scene {
 
   onScenePointerDown(pointer) {
     if (this.leaving) return;
+    if (this.exportOpen) return;
     const ov = this.regions.overview;
     if (this.pointInRect(pointer.x, pointer.y, ov)) {
       this.overviewDrag = { pointerId: pointer.id };

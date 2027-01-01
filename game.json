@@ -1,6 +1,6 @@
 {
   "name": "Street Brawl Maker",
-  "version": "0.36.1",
+  "version": "0.37.0",
   "entry": "index.html",
   "engine": "phaser 4.2.1",
   "orientation": "any"

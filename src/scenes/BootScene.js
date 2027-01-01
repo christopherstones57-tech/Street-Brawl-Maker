@@ -9,8 +9,14 @@ import { ensureBuiltinPropsLoaded, buildBuiltinProps } from '../props/imageProps
 import { buildStageTextures } from '../art/stageArt.js';
 import { propStore } from '../props/propStore.js';
 import { stageStore } from '../stage/stageStore.js';
-import { loadProject, enableAutoSave } from '../project/projectStore.js';
+import {
+  loadProject,
+  enableAutoSave,
+  applyProject,
+  setStandaloneMode
+} from '../project/projectStore.js';
 import { preloadLayerImages } from '../stage/layerImages.js';
+import { isDesktopApp, invokeDesktop } from '../desktop/desktop.js';
 
 export class BootScene extends Phaser.Scene {
   constructor() {
@@ -36,6 +42,30 @@ export class BootScene extends Phaser.Scene {
       stageStore.init();
     }
     buildStageTextures(this);
+    // An exported standalone game carries its project in game-data.json beside
+    // its executable: load it and drop straight into the brawl, with no editor.
+    if (isDesktopApp()) {
+      let exported = null;
+      try {
+        const raw = await invokeDesktop('get_exported_game');
+        if (raw) exported = JSON.parse(raw);
+      } catch {
+        exported = null;
+      }
+      if (exported && exported.project) {
+        setStandaloneMode(true);
+        const applied = applyProject(exported.project);
+        if (applied.ok) {
+          await preloadLayerImages(stageStore.stage.layers);
+          enableAutoSave();
+          this.registry.set('waveTest', null);
+          this.registry.set('stagePlaytest', true);
+          this.scene.start('Brawl');
+          return;
+        }
+        setStandaloneMode(false);
+      }
+    }
     loadProject();
     await preloadLayerImages(stageStore.stage.layers);
     enableAutoSave();

@@ -1,6 +1,6 @@
 # Street Brawl Maker
 
-Version 0.36.1
+Version 0.37.0
 
 A 2D side-scrolling beat 'em up with built-in character, prop and stage editors plus dynamic weather. Play as Rex against nineteen enemy types and three bosses, draw and recolour the detailed sixteen-frame fighters, edit the roadside buildings and street furniture, import PNG sprites or whole sprite sheets, create your own enemies, or build your own scrolling stage with parallax layers, placed props, solid obstacles, enemy waves and weather, then playtest it straight away.
 
@@ -108,6 +108,10 @@ assets/icon.png                App icon
 ## Builds
 
 - **Browser / HTML5:** zip `index.html`, `game.json`, `src/`, `styles/`, `vendor/`, `assets/`, `characters/`, `houses/`, `props/` and `my props/` (with `index.html` at the root) and upload as an HTML5 build.
-- **Windows `.exe`:** a small Tauri (WebView2) wrapper in `desktop/`. GitHub Actions syncs the wrapper's version from `game.json` (`scripts/sync-version.mjs`), builds a standalone `Street-Brawl-Maker-Windows.exe` (checked to carry the same version as `game.json`) and publishes it alongside `Street-Brawl-Maker-HTML5.zip` on the `dist` branch and to the GitHub release for version `0.36.1`.
+- **Windows `.exe`:** a small Tauri (WebView2) wrapper in `desktop/`. GitHub Actions syncs the wrapper's version from `game.json` (`scripts/sync-version.mjs`), builds a standalone `Street-Brawl-Maker-Windows.exe` (checked to carry the same version as `game.json`) and publishes it alongside `Street-Brawl-Maker-HTML5.zip` on the `dist` branch and to the GitHub release for version `0.37.0`.
 
 To build the Windows exe locally, copy `index.html`, `game.json`, `src/`, `styles/`, `vendor/`, `assets/`, `characters/`, `houses/`, `props/` and `my props/` into `desktop/app/`, run `npx tauri icon ../assets/icon.png` from `desktop/`, then `npm install` and `npm run build`; the exe lands in `desktop/src-tauri/target/release/`.
+
+## Exporting a standalone Windows game
+
+The Windows desktop app (Tauri shell) has its own native exporter, with no paid APIs or cloud builds. In the Stage Editor's top bar, **EXPORT EXE** opens a dialog where you name the game and export: the native backend creates `Documents\Street Brawl Maker Exports\<name>\`, writes the current project as `game-data.json` beside a copy of the desktop application named `<name>.exe`, and reports progress and errors in the dialog. The exported executable uses the same bundled Phaser engine and gameplay code and needs no internet connection; it carries every character and animation, imported sprite and prop, placed stage scenery and backdrop layers, enemy waves and boss rules, pickups, settings, fighter choice, sounds and music inside the project file. When launched with `game-data.json` beside it, it loads that project and drops straight into the brawl with no editor screens, and it does not write to the editor app's own saved slots.
