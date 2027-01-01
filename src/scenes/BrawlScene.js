@@ -265,7 +265,35 @@ export class BrawlScene extends Phaser.Scene {
     const start = this.stage.start || { x: 220, y: GROUND_Y };
     this.player = new Player(this, start.x, start.y);
     this.enemyGroup = this.physics.add.group();
-    this.physics.add.collider(this.player, this.enemyGroup);
+    // The player can walk into an enemy but never shove it: mid-attack the
+    // hitbox does the work, and any other time the collider separates the two
+    // the enemy is put back exactly where it was so only the player gives way.
+    this.physics.add.collider(
+      this.player,
+      this.enemyGroup,
+      (player, enemy) => {
+        const snap = enemy && enemy.pushSnap;
+        if (!snap || !enemy.body || enemy.isDestroyed) return;
+        enemy.pushSnap = null;
+        enemy.groundY = snap.groundY;
+        enemy.body.reset(snap.x, snap.groundY);
+        enemy.setVelocityX(snap.vx);
+        enemy.syncDepth();
+        enemy.updateShadow();
+      },
+      (player, enemy) => {
+        if (this.player.attacking()) return false;
+        if (enemy && enemy.body && enemy.body.enable) {
+          enemy.pushSnap = {
+            x: enemy.x,
+            groundY: enemy.groundY,
+            vx: enemy.body.velocity ? enemy.body.velocity.x : 0
+          };
+        }
+        return true;
+      },
+      this
+    );
     this.physics.add.collider(this.enemyGroup, this.enemyGroup);
     if (this.obstacleGroup) {
       this.physics.add.collider(this.player, this.obstacleGroup);
@@ -1781,7 +1809,11 @@ export class BrawlScene extends Phaser.Scene {
     haptic('impact');
     if (enemy.shadow) enemy.shadow.setVisible(false);
 
-    // KOs stay at the exact impact position; only fade the body out.
+    // KOs stay at the exact impact position: freeze the body and only fade it.
+    if (enemy.body) {
+      enemy.setVelocityX(0);
+      enemy.body.enable = false;
+    }
     this.tweens.add({
       targets: enemy,
       alpha: 0,

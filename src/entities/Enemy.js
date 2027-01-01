@@ -610,7 +610,7 @@ export class Enemy extends Fighter {
     }
 
     if (this.state === 'hurt') {
-      const damp = Math.max(0, 1 - delta * 0.007);
+      const damp = Math.max(0, 1 - delta * 0.016);
       this.setVelocityX(this.body.velocity.x * damp);
       this.playFrame(this.animSet.hurt[0]);
       if (this.stateTime >= this.hurtTime) {
@@ -966,21 +966,26 @@ export class Enemy extends Fighter {
     this.health -= def.damage;
     this.flash(0xffffff, 70);
 
-    const dir = attacker.x <= this.x ? 1 : -1;
-    if (this.body && this.body.enable) {
-      this.body.allowGravity = false;
-      this.setVelocityX(
-        def.knockback > 0 ? dir * def.knockback * (this.isBoss ? 0.72 : 1) : 0
-      );
-    }
-
+    // A knock-out blow drops the enemy on the exact spot it was hit: no shove
+    // and no slide, so a dying baddie never drifts away before it falls.
     if (this.health <= 0) {
       this.health = 0;
       this.state = 'dead';
       this.stateTime = 0;
+      this.setAngle(0);
       this.setVelocityX(0);
       if (this.body) this.body.enable = false;
       return { hit: true, ko: true };
+    }
+
+    // Survivors only stagger a few pixels from a blow rather than sliding
+    // across the street.
+    const dir = attacker.x <= this.x ? 1 : -1;
+    if (this.body && this.body.enable) {
+      this.body.allowGravity = false;
+      this.setVelocityX(
+        def.knockback > 0 ? dir * def.knockback * 0.35 * (this.isBoss ? 0.72 : 1) : 0
+      );
     }
 
     this.state = 'hurt';

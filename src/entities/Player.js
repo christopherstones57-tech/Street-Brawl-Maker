@@ -381,6 +381,18 @@ export class Player extends Fighter {
     if (this.scene.onPlayerSpecial) this.scene.onPlayerSpecial(this);
   }
 
+  /// True while the player is swinging, kicking, diving, throwing or firing
+  /// the special, so the body collider lets enemies be instead of shoving them.
+  attacking() {
+    return (
+      this.state === 'punch' ||
+      this.state === 'kick' ||
+      this.state === 'special' ||
+      this.state === 'flyingKick' ||
+      this.state === 'throw'
+    );
+  }
+
   /// The live hitbox while an attack is in its active window, or null.
   currentAttackBox() {
     let def = null;
