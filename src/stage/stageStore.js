@@ -10,7 +10,8 @@ import {
   LANE_MIN_Y,
   LANE_MAX_Y,
   MAX_WAVE_COUNT,
-  BREAKABLE
+  BREAKABLE,
+  normalizePropDrop
 } from '../combat.js';
 import { propStore } from '../props/propStore.js';
 import {
@@ -317,7 +318,18 @@ function stageShape(stage, dropDemoExtras) {
       .join('|'),
     props: props
       .map((p) =>
-        [p.id, p.propId, p.x, p.y, p.scale, p.depth, !!p.solid, !!p.breakable, p.health].join(':')
+        [
+          p.id,
+          p.propId,
+          p.x,
+          p.y,
+          p.scale,
+          p.depth,
+          !!p.solid,
+          !!p.breakable,
+          p.health,
+          normalizePropDrop(p.drop)
+        ].join(':')
       )
       .join('|'),
     waves: (stage.waves || [])
@@ -506,6 +518,7 @@ export const stageStore = {
         depth: Math.max(-140, Math.min(40, finiteNumber(item.depth, -24))),
         solid,
         breakable: Boolean(item.breakable),
+        drop: normalizePropDrop(item.drop),
         health: Math.max(
           BREAKABLE.minHealth,
           Math.min(

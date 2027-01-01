@@ -157,6 +157,15 @@ export const BREAKABLE = {
   starScore: 300
 };
 
+// What a breakable prop leaves behind when it breaks: Random keeps the usual
+// drop odds, Nothing leaves nothing, and a fixed pickup (medkit or star) drops
+// that one item every time.
+export const PROP_DROPS = ['random', 'nothing', 'medkit', 'star'];
+
+export function normalizePropDrop(value) {
+  return PROP_DROPS.includes(value) ? value : 'random';
+}
+
 // Boss special attacks: every so often a boss winds up with a flashing
 // telegraph, then either dashes fast across the lane or slams the ground to
 // send a shockwave out along the street that has to be jumped over. A boss

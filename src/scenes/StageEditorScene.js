@@ -11,7 +11,9 @@ import {
   LANE_MAX_Y,
   MAX_WAVE_COUNT,
   MAX_WAVE_BOSSES,
-  BREAKABLE
+  BREAKABLE,
+  PROP_DROPS,
+  normalizePropDrop
 } from '../combat.js';
 import { buildBuiltinProps } from '../props/imageProps.js';
 import { ensureCharacterStore } from '../art/characterArt.js';
@@ -644,7 +646,7 @@ export class StageEditorScene extends Phaser.Scene {
     const item = this.selection && this.selection.type === 'prop'
       ? stageStore.stage.props.find((p) => p.id === this.selection.id)
       : null;
-    const controlsH = item && item.breakable ? 148 : 116;
+    const controlsH = item && item.breakable ? 180 : 116;
     const gap = 4;
     const pageSize = Math.max(1, cols * rows);
     this.propsPageSize = pageSize;
@@ -814,6 +816,37 @@ export class StageEditorScene extends Phaser.Scene {
           { fontStyle: 'bold', fontSize: '10px', color: '#fde68a' },
           this.panelContent
         ).setOrigin(0, 0.5);
+        // What this prop drops when it breaks.
+        const drop = normalizePropDrop(item.drop);
+        const dropLabels = {
+          random: 'RANDOM',
+          nothing: 'NOTHING',
+          medkit: 'MEDKIT',
+          star: 'STAR'
+        };
+        const y5 = y4 + bh + 4;
+        this.makeText(
+          cx,
+          y5 + 6,
+          `DROPS: ${dropLabels[drop]}`,
+          { fontStyle: 'bold', fontSize: '8px', color: '#fde68a' },
+          this.panelContent
+        ).setOrigin(0, 0.5);
+        const dw = Math.floor((cw - 9) / 4);
+        for (let i = 0; i < PROP_DROPS.length; i++) {
+          const id = PROP_DROPS[i];
+          this.addButton(
+            cx + i * (dw + 3),
+            y5 + 14,
+            dw,
+            bh - 2,
+            dropLabels[id],
+            () => this.setPropDrop(id),
+            8,
+            this.panelContent,
+            drop === id ? { active: true, fill: 0x3b2606, stroke: COL.gold, text: '#fde68a' } : null
+          );
+        }
       }
     } else {
       const prop = propStore.get(this.selectedPropId);
@@ -1004,6 +1037,21 @@ export class StageEditorScene extends Phaser.Scene {
     this.pushUndo();
     const base = item.health > 0 ? item.health : BREAKABLE.defaultHealth;
     item.health = clamp(base + delta, BREAKABLE.minHealth, BREAKABLE.maxHealth);
+    haptic('tick');
+    this.rebuildPanel();
+    this.viewDirty = true;
+  }
+
+  /// Choose what the selected breakable prop drops when it breaks: Random
+  /// keeps the usual odds, Nothing drops nothing, Medkit or Star drops that
+  /// one item every time it is smashed.
+  setPropDrop(drop) {
+    const item = this.selectedProp();
+    if (!item) return;
+    const next = normalizePropDrop(drop);
+    if (normalizePropDrop(item.drop) === next) return;
+    this.pushUndo();
+    item.drop = next;
     haptic('tick');
     this.rebuildPanel();
     this.viewDirty = true;
@@ -2290,6 +2338,7 @@ export class StageEditorScene extends Phaser.Scene {
       depth: defaultDepthForProp(prop.id),
       solid: false,
       breakable: false,
+      drop: 'random',
       health: BREAKABLE.defaultHealth
     };
     stage.props.push(item);

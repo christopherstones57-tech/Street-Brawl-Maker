@@ -7,6 +7,7 @@ import {
   ATTACKS,
   BOSS_SPECIAL,
   BREAKABLE,
+  PROP_DROPS,
   COMBO,
   DAWDLE,
   ENEMY,
@@ -22,7 +23,8 @@ import {
   THROW,
   difficultyDef,
   boxesOverlap,
-  hurtBox
+  hurtBox,
+  normalizePropDrop
 } from '../combat.js';
 import { buildBuiltinProps } from '../props/imageProps.js';
 import { ensureCharacterStore } from '../art/characterArt.js';
@@ -433,7 +435,8 @@ export class BrawlScene extends Phaser.Scene {
           box: { x: item.x - w / 2, y: item.y - h, w, h },
           maxHealth,
           health: maxHealth,
-          broken: false
+          broken: false,
+          dropGiven: false
         });
       }
     }
@@ -1180,6 +1183,7 @@ export class BrawlScene extends Phaser.Scene {
     this.spawnStagePickups();
     for (const entry of this.breakables || []) {
       entry.broken = false;
+      entry.dropGiven = false;
       entry.health = entry.maxHealth;
       if (entry.sprite && !entry.sprite.isDestroyed) {
         entry.sprite.setVisible(true).clearTint().setAlpha(1);
@@ -1224,7 +1228,25 @@ export class BrawlScene extends Phaser.Scene {
     playSfx('ko');
     haptic('impact');
     this.cameras.main.shake(140, 0.008);
-    if (Math.random() < BREAKABLE.dropChance) this.dropPickup(entry);
+    this.dropFromProp(entry);
+  }
+
+  /// What a smashed prop leaves behind: its chosen fixed pickup (medkit or
+  /// star) drops once every time, Nothing drops nothing, and Random keeps the
+  /// usual odds.
+  dropFromProp(entry) {
+    if (entry.dropGiven) return;
+    const choice = normalizePropDrop(entry.item && entry.item.drop);
+    if (choice === 'nothing') return;
+    if (choice === 'random') {
+      if (Math.random() >= BREAKABLE.dropChance) return;
+      entry.dropGiven = true;
+      this.dropPickup(entry);
+      return;
+    }
+    if (!PROP_DROPS.includes(choice)) return;
+    entry.dropGiven = true;
+    this.dropPickup(entry, choice);
   }
 
   /// A burst of little pieces in the prop's own colours flying out and fading.
@@ -1270,11 +1292,15 @@ export class BrawlScene extends Phaser.Scene {
   }
 
   /// Leave a pickup where the prop stood: a medkit, a roast chicken or a star,
-  /// bobbing on the walkable lane so walking over it collects it.
-  dropPickup(entry) {
+  /// bobbing on the walkable lane so walking over it collects it. A fixed kind
+  /// names exactly what drops; without one the usual odds roll it.
+  dropPickup(entry, fixedKind = null) {
     ensurePickupTextures(this);
-    const roll = Math.random();
-    const kind = roll < 0.4 ? 'medkit' : roll < 0.65 ? 'chicken' : 'star';
+    let kind = fixedKind;
+    if (kind !== 'medkit' && kind !== 'star' && kind !== 'chicken') {
+      const roll = Math.random();
+      kind = roll < 0.4 ? 'medkit' : roll < 0.65 ? 'chicken' : 'star';
+    }
     const x = Phaser.Math.Clamp(entry.item.x, 70, STAGE_WIDTH - 70);
     const y = Phaser.Math.Clamp(entry.item.y, LANE_MIN_Y + 8, LANE_MAX_Y - 8);
     const key = `pickup-${kind}`;
